@@ -10,7 +10,8 @@ try {
     if ($LASTEXITCODE) { throw "Dependency installation failed." }
     & $python -m PyInstaller --noconfirm TradingLab.spec
     if ($LASTEXITCODE) { throw "Desktop build failed." }
-    tar.exe -a -cf dist/TradingLab-Windows-x64.zip -C dist TradingLab
+    $version = (Get-Content -Raw -LiteralPath "VERSION").Trim()
+    tar.exe -a -cf "dist/TradingLab-v$version-Windows-x64.zip" -C dist TradingLab
     if ($LASTEXITCODE) { throw "ZIP creation failed." }
 
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut(

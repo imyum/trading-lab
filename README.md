@@ -1,10 +1,10 @@
-# Trading Lab V1.0
+# Trading Lab
 
 Trading Lab 是用于手动回测和交易复盘的本地订单日志。回放历史 K 线时，可以先记下挂单计划，成交后补录开仓和平仓信息，再按真实费率与滑点复盘净收益、胜率和回撤。Windows 桌面版与浏览器版共用同一套界面和数据格式，订单、设置和截图保存在本机。
 
 ## Windows 桌面版
 
-- 将 `TradingLab-Windows-x64.zip` 完整解压到同一个目录，双击其中的 `TradingLab.exe`。保留同目录的 `_internal` 文件夹。桌面版内置 Python，窗口使用 Microsoft Edge WebView2 运行时。
+- 将对应版本的 `TradingLab-vX.Y.Z-Windows-x64.zip` 完整解压到同一个目录，双击其中的 `TradingLab.exe`。保留同目录的 `_internal` 文件夹。桌面版内置 Python，窗口使用 Microsoft Edge WebView2 运行时。
 - 桌面版默认使用 `%LOCALAPPDATA%\TradingLab\data`。升级时关闭窗口，再替换程序目录。迁移到新电脑时，另行复制完整的数据目录。
 - 本机从源码构建后，双击项目根目录的 `Trading Lab.lnk` 可直接使用项目现有的 `data`。也可运行 `TradingLab.exe --data-dir "D:\MyJournal\data"` 指定其他订单库。同一订单库请一次只用一种启动方式操作。
 - 开发者在 Windows x64 安装 64 位 Python 3.13 后，可在 PowerShell 执行 `.\build-desktop.ps1`。程序与分发 ZIP 会生成在 `dist` 下。
@@ -45,6 +45,18 @@ Trading Lab 是用于手动回测和交易复盘的本地订单日志。回放�
 - 订单修改前保留旧 CSV，最近保留 10 份。备份文件名采用 UTC 时间。订单 CSV 与设置均通过同目录临时文件原子替换。
 - 迁移前退出应用，将完整的 `data` 目录复制到另一份项目中。需要恢复单次订单变更时，先关闭应用并另存当前 CSV，再将所选备份复制为 `data/trades.csv`。保留截图目录以便恢复旧订单的图片。
 - 请在应用关闭后用 Excel 查看需要修改的副本。Excel 占用 CSV 时，Windows 可能拒绝保存，关闭 Excel 后重试。
+
+## 版本与发布
+
+版本号取自根目录的 `VERSION`。页面左上角、Windows 文件属性和桌面分发包名称均使用这个版本。每次向 GitHub 推送主分支更新时递增版本，更新 [变更记录](CHANGELOG.md)，为同一提交创建 `vX.Y.Z` 标签。修复和外观调整递增补丁号，新增兼容功能递增次版本，不兼容变更递增主版本。
+
+克隆仓库后运行一次 `git config core.hooksPath .githooks` 启用推送前检查。完成测试并提交后，在 PowerShell 中发布：
+
+```powershell
+$tag = "v" + (Get-Content -Raw VERSION).Trim()
+git tag $tag HEAD
+git push --atomic origin main "refs/tags/$tag"
+```
 
 ## 自动化测试
 

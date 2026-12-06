@@ -1,4 +1,4 @@
-"""Trading Lab V1.0 desktop-browser workspace."""
+"""Trading Lab desktop-browser workspace."""
 
 import base64
 import binascii
@@ -24,8 +24,9 @@ from modules.statistics import Filters, GROUPS, classify, filter_rows, summarize
 from modules.storage import IMAGE_LIMIT, Storage, screenshot_png
 
 ROOT = Path(__file__).resolve().parent
+VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
 DAY_MIN, DAY_MAX = date(1900, 1, 1), date(2200, 12, 31)
-st.set_page_config(page_title="Trading Lab V1.0", layout="wide")
+st.set_page_config(page_title=f"Trading Lab v{VERSION}", layout="wide")
 
 paste_control = st.components.v2.component(
     "trading_lab_clipboard",
@@ -603,7 +604,7 @@ def main():
     with st.container(key="workspace_nav", horizontal=True, vertical_alignment="center"):
         st.html(
             '<div class="lab-brand"><span class="lab-mark" aria-hidden="true"><i></i><i></i><i></i></span>'
-            'Trading Lab <small>v1.0</small></div>', width="content",
+            f'Trading Lab <small>v{VERSION}</small></div>', width="content",
         )
         nav = st.segmented_control(
             "导航", ("订单管理", "汇总统计"), default="订单管理", required=True, label_visibility="collapsed",
