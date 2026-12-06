@@ -1,0 +1,236 @@
+"""Local CSV and JSON persistence. A CSV replacement commits the order change."""
+
+from contextlib import suppress
+import csv
+from dataclasses import asdict, fields, replace
+from datetime import datetime, timezone
+from decimal import Decimal
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path, PurePosixPath
+import tempfile
+from threading import RLock
+from uuid import UUID, uuid4
+
+from PIL import Image, ImageOps
+
+from .orders import Inputs, RATE_LABELS, Rates, Settings, Trade, check_settings, number, parse_inputs, parse_time
+
+INPUT_KEYS = tuple(field.name for field in fields(Inputs))
+CSV_KEYS = ("id", *INPUT_KEYS, "created_at", "updated_at", *RATE_LABELS, "screenshots")
+IMAGE_LIMIT = 10 * 1024 * 1024
+IMAGE_FORMATS = {"PNG", "JPEG", "WEBP", "GIF", "BMP"}
+_lock = RLock()
+
+
+def atomic_write(path: Path, contents: bytes) -> None:
+    # Replace from the same directory so a failed write leaves the old file intact.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".write-", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            os.replace(temporary, path)
+        finally:
+            stream.close()
+            with suppress(OSError):
+                temporary.unlink()
+
+
+def screenshot_png(contents: bytes) -> bytes:
+    if not contents or len(contents) > IMAGE_LIMIT:
+        raise ValueError("每张截图最多 10 MB。")
+    try:
+        with Image.open(BytesIO(contents)) as image:
+            if image.format not in IMAGE_FORMATS or image.width * image.height > 25_000_000:
+                raise ValueError("仅支持 PNG、JPEG、WEBP、GIF、BMP，且最多 2500 万像素。")
+            image = ImageOps.exif_transpose(image).convert("RGBA")
+            output = BytesIO()
+            image.save(output, format="PNG")
+            return output.getvalue()
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("截图损坏或无法读取。") from exc
+
+
+def _read_rates(values: dict) -> Rates:
+    rates = {}
+    for key, label in RATE_LABELS.items():
+        rate = number(str(values[key]), label, min_exponent=-34)
+        if rate is None or not Decimal(0) <= rate <= Decimal(1):
+            raise ValueError(f"{label}的保存值无效。")
+        rates[key] = rate
+    return Rates(**rates)
+
+
+def _list_of_strings(values: object) -> tuple[str, ...]:
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise ValueError("应为文本数组。")
+    return tuple(values)
+
+
+class Storage:
+    def __init__(self, root: Path):
+        self.root = root
+        self.csv_path = root / "trades.csv"
+        self.settings_path = root / "settings.json"
+        self.backups = root / "backups"
+        self.screenshots = root / "screenshots"
+        with _lock:
+            self.backups.mkdir(parents=True, exist_ok=True)
+            self.screenshots.mkdir(parents=True, exist_ok=True)
+            if not self.csv_path.exists():
+                self._write_trades([])
+            if not self.settings_path.exists():
+                self._write_settings(Settings())
+
+    def read_settings(self) -> Settings:
+        try:
+            raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            settings = Settings(
+                rates=_read_rates(raw["rates"]), default_symbol=raw["default_symbol"],
+                time_zone=raw["time_zone"], currency=raw["currency"],
+                used_symbols=_list_of_strings(raw.get("used_symbols", [])),
+            )
+            check_settings(settings)
+            return settings
+        except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise ValueError(f"无法读取 settings.json（{exc}）") from exc
+
+    def _write_settings(self, settings: Settings) -> None:
+        raw = asdict(settings)
+        raw["rates"] = {key: str(value) for key, value in raw["rates"].items()}
+        payload = json.dumps(raw, ensure_ascii=False, indent=2) + "\n"
+        atomic_write(self.settings_path, payload.encode("utf-8"))
+
+    def save_settings(self, settings: Settings) -> None:
+        check_settings(settings)
+        with _lock:
+            self._write_settings(replace(settings, used_symbols=self.read_settings().used_symbols))
+
+    def list_trades(self) -> list[Trade]:
+        trades = []
+        seen = set()
+        line = 1
+        try:
+            with self.csv_path.open(encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream, strict=True)
+                if reader.fieldnames != list(CSV_KEYS):
+                    raise ValueError("CSV 表头不匹配。")
+                for row in reader:
+                    line = reader.line_num
+                    if None in row or None in row.values():
+                        raise ValueError("字段数量不匹配。")
+                    trade_id = row["id"]
+                    if str(UUID(trade_id)) != trade_id or trade_id in seen:
+                        raise ValueError("订单 UUID 重复或无效。")
+                    if not all(parse_time(row[key]) for key in ("created_at", "updated_at")):
+                        raise ValueError("订单创建或更新时间为空。")
+                    names = _list_of_strings(json.loads(row["screenshots"]))
+                    for name in names:
+                        self.screenshot_path(trade_id, name)
+                    trades.append(Trade(
+                        trade_id, Inputs(**{key: row[key] for key in INPUT_KEYS}), _read_rates(row),
+                        row["created_at"], row["updated_at"], names,
+                    ))
+                    seen.add(trade_id)
+        except (OSError, ValueError, csv.Error) as exc:
+            raise ValueError(f"无法读取 trades.csv，第 {line} 行（{exc}）") from exc
+        return trades
+
+    def _write_trades(self, trades: list[Trade]) -> None:
+        stream = StringIO(newline="")
+        writer = csv.DictWriter(stream, CSV_KEYS)
+        writer.writeheader()
+        for trade in trades:
+            writer.writerow({
+                "id": trade.id, **asdict(trade.inputs), **asdict(trade.rates),
+                "created_at": trade.created_at, "updated_at": trade.updated_at,
+                "screenshots": json.dumps(trade.screenshots, ensure_ascii=False),
+            })
+        atomic_write(self.csv_path, stream.getvalue().encode("utf-8-sig"))
+
+    def _backup(self, now: datetime) -> None:
+        name = f"trades-{now:%Y%m%dT%H%M%S%f}-{uuid4().hex}.csv"
+        atomic_write(self.backups / name, self.csv_path.read_bytes())
+        backups = sorted(self.backups.glob("trades-*.csv"), reverse=True)
+        for old in backups[10:]:
+            old.unlink()
+
+    def screenshot_path(self, trade_id: str, name: str) -> Path:
+        parts = PurePosixPath(name).parts
+        if (
+            len(parts) != 2 or parts[0] != trade_id or "\\" in name
+            or len(parts[1]) != 36 or not parts[1].endswith(".png")
+            or any(char not in "0123456789abcdef" for char in parts[1][:-4])
+        ):
+            raise ValueError("截图路径无效。")
+        return self.screenshots.joinpath(*parts)
+
+    @staticmethod
+    def _find(trades: list[Trade], trade_id: str, revision: str) -> int:
+        for index, trade in enumerate(trades):
+            if trade.id == trade_id:
+                if trade.updated_at != revision:
+                    raise ValueError("订单已在另一页面更新，请返回详情后重试。")
+                return index
+        raise ValueError("订单已被删除。")
+
+    def _remember_symbol(self, symbol: str, settings: Settings) -> None:
+        if symbol and symbol not in settings.used_symbols:
+            self._write_settings(replace(settings, used_symbols=(*settings.used_symbols, symbol)))
+
+    def save_trade(
+        self, data: Inputs, *, original: Trade | None = None, removed: tuple[str, ...] = (),
+        images: tuple[bytes, ...] = (),
+    ) -> Trade:
+        _, errors = parse_inputs(data)
+        if errors:
+            raise ValueError(" ".join(errors))
+        prepared = [screenshot_png(contents) for contents in images]
+        with _lock:
+            trades, settings = self.list_trades(), self.read_settings()
+            now = datetime.now(timezone.utc)
+            stamp = now.isoformat()
+            if original:
+                index = self._find(trades, original.id, original.updated_at)
+                previous = trades[index]
+                kept = tuple(name for name in previous.screenshots if name not in removed)
+                trade = replace(previous, inputs=data, updated_at=stamp, screenshots=kept)
+                if previous.inputs.symbol != data.symbol:
+                    self._remember_symbol(previous.inputs.symbol, settings)
+            else:
+                index = len(trades)
+                trade = Trade(str(uuid4()), data, settings.rates, stamp, stamp)
+
+            self._backup(now)
+            new_files = []
+            try:
+                for contents in prepared:
+                    name = f"{trade.id}/{uuid4().hex}.png"
+                    path = self.screenshot_path(trade.id, name)
+                    path.parent.mkdir(exist_ok=True)
+                    atomic_write(path, contents)
+                    new_files.append(name)
+                trade = replace(trade, screenshots=trade.screenshots + tuple(new_files))
+                if original:
+                    trades[index] = trade
+                else:
+                    trades.append(trade)
+                self._write_trades(trades)
+            except OSError:
+                for name in new_files:
+                    with suppress(OSError):
+                        self.screenshot_path(trade.id, name).unlink()
+                raise
+            return trade
+
+    def delete_trade(self, trade: Trade) -> None:
+        with _lock:
+            trades = self.list_trades()
+            previous = trades.pop(self._find(trades, trade.id, trade.updated_at))
+            self._remember_symbol(previous.inputs.symbol, self.read_settings())
+            self._backup(datetime.now(timezone.utc))
+            self._write_trades(trades)
