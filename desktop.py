@@ -76,6 +76,7 @@ def main():
             webview.create_window("Trading Lab", f"http://127.0.0.1:{port}/",
                                   width=1440, height=900, min_size=(800, 540))
             webview.start(gui="edgechromium", private_mode=False,
+                          icon=str(assets / "components" / "trading-lab.ico"),
                           storage_path=str(local / "WebView2"))
         finally:
             loop.call_soon_threadsafe(app.stop)

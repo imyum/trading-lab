@@ -16,6 +16,7 @@ try {
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut(
         (Join-Path $PSScriptRoot "Trading Lab.lnk"))
     $shortcut.TargetPath = Join-Path $PSScriptRoot "dist\TradingLab\TradingLab.exe"
+    $shortcut.IconLocation = (Join-Path $PSScriptRoot "components\trading-lab.ico") + ",0"
     $shortcut.Arguments = '--data-dir "' + (Join-Path $PSScriptRoot "data") + '"'
     $shortcut.WorkingDirectory = $PSScriptRoot
     $shortcut.Save()

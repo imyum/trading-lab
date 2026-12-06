@@ -15,5 +15,5 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="TradingLab",
-          console=False, upx=False)
+          console=False, upx=False, icon="components/trading-lab.ico")
 coll = COLLECT(exe, a.binaries, a.datas, name="TradingLab", upx=False)
