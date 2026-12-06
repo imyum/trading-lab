@@ -1,0 +1,7 @@
+/.venv/
+/build/
+/dist/
+/data/
+/*.lnk
+__pycache__/
+*.py[cod]

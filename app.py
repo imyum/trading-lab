@@ -2,21 +2,22 @@
 
 import base64
 import binascii
-from datetime import date, datetime, time
+from datetime import date, datetime
 from decimal import Decimal, localcontext
 from io import BytesIO
+from html import escape
 import os
 from pathlib import Path
-import re
 
 import pandas as pd
 from PIL import Image
 import streamlit as st
+from streamlit import runtime
 
 from modules.calculations import calculate
-from modules.charts import GREEN, GRAY, RED, equity_figures, outcome_figure
+from modules.charts import equity_figures, outcome_figure
 from modules.orders import (
-    DIRECTIONS, ENTRIES, EXITS, OUTCOMES, PRICE_LABELS, RATE_LABELS,
+    DIRECTIONS, ENTRIES, EXITS, OUTCOMES, PENDING_ENTRY, PRICE_LABELS, RATE_LABELS,
     Inputs, Rates, Settings, number, parse_time, zone,
 )
 from modules.statistics import Filters, GROUPS, classify, filter_rows, summarize
@@ -24,7 +25,6 @@ from modules.storage import IMAGE_LIMIT, Storage, screenshot_png
 
 ROOT = Path(__file__).resolve().parent
 DAY_MIN, DAY_MAX = date(1900, 1, 1), date(2200, 12, 31)
-STATUS_COLOR = {"盈利": GREEN, "亏损": RED}
 st.set_page_config(page_title="Trading Lab V1.0", layout="wide")
 
 paste_control = st.components.v2.component(
@@ -35,27 +35,61 @@ paste_control = st.components.v2.component(
         '<div role="status" aria-live="polite"></div>'
     ),
     css="""
-    input { width:100%; padding:.55rem .75rem; border:1px dashed #65738d;
-            border-radius:.45rem; background:#1b2230; color:#e5eaf4; }
-    input:focus { outline:2px solid #568bff; }
-    [role=status] { color:#e5eaf4; font-size:.9rem; }
+    input { box-sizing:border-box; width:100%; padding:.55rem .75rem;
+            border:1px dashed var(--st-border-color); border-radius:.45rem;
+            background:var(--st-secondary-background-color); color:var(--st-text-color); }
+    input:focus { outline:2px solid var(--st-primary-color); }
+    [role=status] { color:var(--st-text-color); font-size:.9rem; }
     """,
     js=(ROOT / "components" / "clipboard.js").read_text(encoding="utf-8"),
 )
 
 
-def digits(value, places=6):
+order_table = st.components.v2.component(
+    "trading_lab_order_table",
+    html=('<div class="scroll" tabindex="0" role="region" aria-label="订单列表">'
+          '<table aria-label="订单列表"><thead></thead><tbody></tbody></table></div>'),
+    css=(ROOT / "components" / "orders.css").read_text(encoding="utf-8"),
+    js=(ROOT / "components" / "orders.js").read_text(encoding="utf-8"),
+)
+
+
+screenshot_viewer = st.components.v2.component(
+    "trading_lab_screenshot_viewer",
+    html=('<div class="tools"><label><input type="checkbox"> 原始尺寸</label>'
+          '<span class="scale"></span></div>'
+          '<div class="viewport" tabindex="0" role="region" aria-label="截图预览，拖动平移，滚轮缩放">'
+          '<img draggable="false" alt="订单截图"></div>'),
+    css="""
+        .tools { display:flex; align-items:center; justify-content:space-between; margin-bottom:.5rem; }
+        label { cursor:pointer; } input { accent-color:var(--st-primary-color); }
+        .scale { font-variant-numeric:tabular-nums; }
+        .viewport { width:100%; max-height:62vh; overflow:auto; cursor:grab; touch-action:none;
+                    overscroll-behavior:contain; border-radius:.4rem; background:var(--st-secondary-background-color); }
+        .viewport.dragging { cursor:grabbing; }
+        img { display:block; max-width:none; height:auto; user-select:none; }
+    """,
+    js=(ROOT / "components" / "screenshot.js").read_text(encoding="utf-8"),
+)
+
+
+def digits(value):
     if value is None:
         return "—"
     if value == Decimal("Infinity"):
         return "∞"
-    if value and abs(value) < Decimal(1).scaleb(-places):
-        return f"{value:.3E}"
-    return f"{value:,.{places}f}".rstrip("0").rstrip(".")
+    return f"{value:z,.2f}".rstrip("0").rstrip(".")
 
 
 def percent(value):
-    return "—" if value is None else f"{digits(value * 100, 2)}%"
+    return "—" if value is None else f"{digits(value * 100)}%"
+
+
+def display_input(raw, label):
+    try:
+        return digits(number(raw, label))
+    except ValueError:
+        return raw
 
 
 def duration_text(seconds):
@@ -90,7 +124,8 @@ def go(screen, trade=None, notice=None):
 
 @st.dialog("全局设置")
 def settings_dialog(store, settings):
-    with st.form("settings"):
+    with st.form("settings", border=False):
+        st.subheader("手续费与滑点")
         first, second = st.columns(2)
         rates = {}
         for index, (key, label) in enumerate(RATE_LABELS.items()):
@@ -100,6 +135,7 @@ def settings_dialog(store, settings):
             rates[key] = (first if index % 2 == 0 else second).text_input(
                 f"{label}（%）", format(raw, "f"),
             )
+        st.subheader("交易偏好")
         symbol = st.text_input("默认交易标的", settings.default_symbol)
         tz = st.text_input("默认时区", settings.time_zone, help="例如 UTC+8 或 UTC+05:30")
         currency = st.text_input("收益计价单位", settings.currency, help="仅修改显示单位。")
@@ -121,90 +157,133 @@ def settings_dialog(store, settings):
                 st.rerun()
 
 
-def filters_panel(symbols, tz, prefix):
-    with st.expander("筛选"):
+def filters_panel(symbols, tz, prefix, container):
+    with container:
         first, second, third, fourth = st.columns(4)
-        start = first.date_input("入场起始日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-start")
-        end = second.date_input("入场结束日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-end")
+        start = first.date_input("开仓起始日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-start")
+        end = second.date_input("开仓结束日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-end")
         symbol = third.multiselect("交易标的", symbols, key=f"{prefix}-symbol")
         direction = fourth.multiselect("交易方向", DIRECTIONS, key=f"{prefix}-direction")
         entry = first.multiselect("入场方式", ENTRIES, key=f"{prefix}-entry")
         reason = second.multiselect("出场原因", EXITS, key=f"{prefix}-exit")
-        status = third.multiselect("盈亏结果", OUTCOMES, key=f"{prefix}-status")
-        st.caption(f"日期按入场时间和当前时区筛选（{tz}），包含起止当天。")
+        status = third.multiselect("订单状态", OUTCOMES, key=f"{prefix}-status")
+        st.caption(f"日期按开仓时间和当前时区筛选（{tz}），包含起止当天。")
         if start and end and end < start:
             st.error("结束日期不得早于起始日期。")
             return None
     return Filters(start, end, tuple(symbol), tuple(direction), tuple(entry), tuple(reason), tuple(status))
 
 
+def column_picker(headers, currency):
+    hidden = st.session_state.get("hidden_order_columns", set())
+
+    def restore_all():
+        for name in headers:
+            st.session_state[f"show-column-{name}"] = True
+
+    cols = st.columns(2)
+    hidden_now = set()
+    for index, name in enumerate(headers):
+        label = f"{name} ({currency})" if name in ("风险金额", "净收益") else name
+        if not cols[index % 2].checkbox(label, value=name not in hidden, key=f"show-column-{name}"):
+            hidden_now.add(name)
+    st.button("显示全部列", on_click=restore_all, disabled=not hidden_now)
+    st.session_state.hidden_order_columns = hidden_now
+    return [index for index, name in enumerate(headers) if name in hidden_now]
+
+
 def orders_page(rows, symbols, settings, tz):
-    header, action = st.columns([5, 1])
-    header.header("订单管理")
-    action.button("新增订单", type="primary", width="stretch", on_click=open_screen, args=("new",))
-    filters = filters_panel(symbols, settings.time_zone, "orders")
+    with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+        st.header("订单管理", width="content")
+        st.button("新增订单", type="primary", icon=":material/add:", on_click=open_screen, args=("new",))
+    summary_panel = st.container(key="ledger_summary")
+    ledger = st.container(border=True, key="ledger")
+    currency = settings.currency
+    columns = [
+        "交易标的", "状态", "净收益", "开仓时间", "平仓时间", "交易方向", "入场方式",
+        "出场原因", "风险金额", "计划盈亏比", "持仓时长", "订单 ID", "备注", "标签", "操作",
+    ]
+    with ledger.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+        st.subheader("订单列表", width="content")
+        with st.popover("显示列", icon=":material/view_column:"):
+            hidden = column_picker(columns, currency)
+    filters = filters_panel(symbols, settings.time_zone, "orders", ledger)
     if filters is None:
         return
     rows = filter_rows(rows, filters, tz)
+    summary = summarize(rows)
+    with summary_panel:
+        total, pending, completed, win_rate, net = st.columns(5)
+        total.metric("订单总数", summary["total"], border=True)
+        pending.metric(PENDING_ENTRY, summary["pending_entry"], border=True)
+        completed.metric("有效交易", summary["valid"], border=True)
+        win_rate.metric("胜率", percent(summary["win_rate"]), border=True)
+        net.metric(f"累计净收益 ({settings.currency})", digits(summary["net"]), border=True)
     if not rows:
-        st.info("暂无符合条件的订单。" if filters != Filters() else "还没有订单，点击「新增订单」开始记录。")
+        ledger.info("暂无符合条件的订单。" if filters != Filters() else "还没有订单，点击「新增订单」开始记录。")
+        return
+    if len(hidden) == len(columns):
+        ledger.info("当前所有列均已隐藏。点击「显示列」选择要查看的列。")
         return
 
     # Sort raw values before formatting the visible table.
     sorters = {
-        "入场时间": lambda trade, r: r.entry_time,
-        "出场时间": lambda trade, r: r.exit_time,
+        "开仓时间": lambda trade, r: r.entry_time,
+        "平仓时间": lambda trade, r: r.exit_time,
         "交易标的": lambda trade, r: trade.inputs.symbol or None,
         "交易方向": lambda trade, r: trade.inputs.direction or None,
         "入场方式": lambda trade, r: trade.inputs.entry_method or None,
         "出场原因": lambda trade, r: r.exit_reason,
         "状态": lambda trade, r: r.status,
-        "净收益": lambda trade, r: r.net,
-        "风险金额": lambda trade, r: r.risk,
+        f"净收益 ({currency})": lambda trade, r: r.net,
+        f"风险金额 ({currency})": lambda trade, r: r.risk,
         "计划盈亏比": lambda trade, r: r.planned_rr,
         "持仓时长": lambda trade, r: r.duration,
+        "订单 ID": lambda trade, r: trade.id,
+        "备注": lambda trade, r: trade.inputs.notes or None,
+        "标签": lambda trade, r: trade.inputs.tags or None,
     }
-    left, right, _ = st.columns([2, 2, 5])
-    sort_field = left.selectbox("排序字段", tuple(sorters))
-    descending = right.selectbox("排列顺序", ("倒序", "正序")) == "倒序"
+    sort_field, descending = st.session_state.get("ledger_sort", ("开仓时间", True))
+    if sort_field not in sorters:
+        sort_field, descending = "开仓时间", True
     sorter = sorters[sort_field]
     # Place missing sort values last in either direction.
     present = [row for row in rows if sorter(*row) is not None]
     missing = [row for row in rows if sorter(*row) is None]
     ordered = sorted(present, key=lambda row: sorter(*row), reverse=descending) + missing[::-1]
-    currency = settings.currency
-    frame = pd.DataFrame([
-        {
-            "入场时间": display_time(r.entry_time, tz), "出场时间": display_time(r.exit_time, tz),
-            "交易标的": t.inputs.symbol or "—", "交易方向": t.inputs.direction or "—",
-            "入场方式": t.inputs.entry_method or "—", "出场原因": r.exit_reason or "—",
-            f"风险金额 ({currency})": digits(r.risk), "计划盈亏比": digits(r.planned_rr, 4),
-            "持仓时长": duration_text(r.duration.total_seconds() if r.duration is not None else None),
-            f"净收益 ({currency})": digits(r.net), "状态": r.status, "订单 ID": t.id[:8],
-        }
-        for t, r in ordered
-    ])
-    net_column = f"净收益 ({currency})"
-    styled = frame.style.apply(
-        lambda values: [f"color: {STATUS_COLOR.get(status, GRAY)};" for status in frame["状态"]],
-        subset=[net_column, "状态"],
-    )
-    # A changed filter or sort cannot leave a prior selection pointing at a different order.
-    row_ids = tuple(t.id for t, _ in ordered)
-    if row_ids != st.session_state.get("table_ids"):
-        st.session_state.table_ids = row_ids
-        st.session_state.table_version = st.session_state.get("table_version", 0) + 1
-    selection = st.dataframe(
-        styled, hide_index=True, width="stretch", key=f"orders-{st.session_state.table_version}",
-        on_select="rerun", selection_mode="single-row",
-    ).selection.rows
-    st.caption(f"{len(ordered)} 笔订单。选中一行后可查看详情、编辑或删除。")
-    detail, edit, delete, _ = st.columns([1, 1, 1, 4])
-    target = ordered[selection[0]][0] if selection else None
-    detail.button("查看详情", disabled=target is None, on_click=open_screen, args=("detail", target))
-    edit.button("编辑", disabled=target is None, on_click=open_screen, args=("edit", target))
-    if delete.button("删除", disabled=target is None):
-        delete_dialog(st.session_state.store, target)
+    headers = [f"{name} ({currency})" if name in ("风险金额", "净收益") else name for name in columns]
+    table_rows = [
+        {"id": trade.id, "hasImages": any(
+            st.session_state.store.screenshot_path(trade.id, name).is_file() for name in trade.screenshots
+        ), "cells": [
+            trade.inputs.symbol or "—", result.status, digits(result.net), display_time(result.entry_time, tz),
+            display_time(result.exit_time, tz), trade.inputs.direction or "—", trade.inputs.entry_method or "—",
+            result.exit_reason or "—", digits(result.risk), digits(result.planned_rr),
+            duration_text(result.duration.total_seconds() if result.duration is not None else None), trade.id[:8],
+            trade.inputs.notes, trade.inputs.tags,
+        ]}
+        for trade, result in ordered
+    ]
+    with ledger:
+        action = order_table(
+            key="order-list", data={"headers": headers, "hidden": hidden, "rows": table_rows,
+                                    "sort": sort_field, "descending": descending},
+            on_action_change=lambda: None,
+        ).action
+    if action:
+        if action["kind"] == "sort":
+            field = action["field"]
+            if field in sorters:
+                st.session_state.ledger_sort = (field, field == sort_field and not descending)
+                st.rerun()
+            return
+        target = next((trade for trade, _ in ordered if trade.id == action["id"]), None)
+        if target and action["kind"] in ("detail", "edit"):
+            go(action["kind"], target)
+        elif target and action["kind"] == "delete":
+            delete_dialog(st.session_state.store, target)
+        elif target and action["kind"] == "images" and target.screenshots:
+            image_dialog(st.session_state.store, target, target.screenshots)
 
 
 def date_widgets(container, name, raw, tz, key):
@@ -219,25 +298,21 @@ def date_widgets(container, name, raw, tz, key):
         min(DAY_MIN, value.date()) if value else DAY_MIN,
         max(DAY_MAX, value.date()) if value else DAY_MAX, key=f"{key}-date",
     )
-    clock = clock_col.text_input(
-        f"{name}时间", value.strftime("%H:%M:%S") if value else "",
-        placeholder="HH:MM:SS", key=f"{key}-time",
+    clock = clock_col.time_input(
+        f"{name}时间", value.time().replace(second=0, microsecond=0) if value else None,
+        step=60, key=f"{key}-time",
     )
-    return day, clock.strip(), value, raw
+    return day, clock, value, raw
 
 
 def collect_time(day, clock, previous, raw, tz, label):
-    if day is None and not clock:
+    if day is None and clock is None:
         return ""
-    if day is None or not re.fullmatch(r"\d{2}:\d{2}:\d{2}", clock):
-        raise ValueError(f"{label}须填写日期和时间（HH:MM:SS），或同时留空。")
-    try:
-        parsed = time.fromisoformat(clock)
-    except ValueError as exc:
-        raise ValueError(f"{label}时间无效（HH:MM:SS）。") from exc
-    if previous and day == previous.date() and clock == previous.strftime("%H:%M:%S"):
+    if day is None or clock is None:
+        raise ValueError(f"{label}请选择日期和时间（HH:MM），或同时留空。")
+    if previous and day == previous.date() and clock == previous.time().replace(second=0, microsecond=0):
         return raw
-    return datetime.combine(day, parsed, tz).isoformat()
+    return datetime.combine(day, clock, tz).isoformat()
 
 
 def attachments_editor(trade, key):
@@ -280,12 +355,18 @@ def attachments_editor(trade, key):
     return removed, (*[item.getvalue() for item in uploaded], *pending.values())
 
 
-def order_editor(store, settings, symbols, tz, original):
+def order_editor(store, settings, symbols, tz, original, known_tags):
     key = f"editor-{st.session_state.form_version}"
     base = original.inputs if original else Inputs(symbol=settings.default_symbol)
     st.header("编辑订单" if original else "新增订单")
     st.caption(f"字段可留空，之后可补录。时间按 {settings.time_zone} 输入。")
-    first, second, third = st.columns(3)
+    setup = st.container(border=True)
+    setup.subheader("交易信息")
+    pending = setup.checkbox(
+        PENDING_ENTRY, value=base.entry_status == PENDING_ENTRY, key=f"{key}-pending",
+        help="仅记录挂单计划。成交后可编辑此订单，取消勾选并补录成交信息。",
+    )
+    first, second, third = setup.columns(3)
     choices = list(dict.fromkeys(["", settings.default_symbol, *symbols, base.symbol]))
     symbol = first.selectbox(
         "交易标的", choices, index=choices.index(base.symbol),
@@ -299,10 +380,14 @@ def order_editor(store, settings, symbols, tz, original):
         "入场方式", ENTRIES, index=ENTRIES.index(base.entry_method) if base.entry_method in ENTRIES else None,
         key=f"{key}-method", placeholder="可留空",
     )
-    entry_col, exit_col = st.columns(2)
-    entry_time = date_widgets(entry_col, "入场", base.entry_time, tz, f"{key}-entry")
-    exit_time = date_widgets(exit_col, "出场", base.exit_time, tz, f"{key}-exit")
-    price_cols = st.columns(5)
+    timing = st.container(border=True)
+    timing.subheader("开仓与平仓")
+    entry_col, exit_col = timing.columns(2)
+    entry_time = date_widgets(entry_col, "开仓", base.entry_time, tz, f"{key}-entry")
+    exit_time = date_widgets(exit_col, "平仓", base.exit_time, tz, f"{key}-exit")
+    pricing = st.container(border=True)
+    pricing.subheader("价格与风险")
+    price_cols = pricing.columns(5)
     raw = {
         name: col.text_input(
             f"{label} ({settings.currency})" if name == "risk" else label,
@@ -310,8 +395,13 @@ def order_editor(store, settings, symbols, tz, original):
         ).strip()
         for col, (name, label) in zip(price_cols, PRICE_LABELS.items())
     }
-    notes = st.text_area("备注", base.notes, key=f"{key}-notes", max_chars=30000)
-    removed, images = attachments_editor(original, key)
+    with st.container(border=True):
+        tags = st.multiselect(
+            "标签", sorted(set(known_tags).union(base.tags)), default=base.tags,
+            accept_new_options=True, placeholder="选择已有标签，或输入后按 Enter", key=f"{key}-tags",
+        )
+        notes = st.text_area("备注", base.notes, key=f"{key}-notes", max_chars=30000)
+        removed, images = attachments_editor(original, key)
     save, cancel, _ = st.columns([1, 1, 5])
     cancel.button(
         "取消", on_click=open_screen, args=("detail" if original else "list", original),
@@ -321,8 +411,10 @@ def order_editor(store, settings, symbols, tz, original):
         try:
             data = Inputs(
                 symbol=(symbol or "").strip(), direction=direction or "", entry_method=method or "",
-                entry_time=collect_time(*entry_time, tz, "入场"),
-                exit_time=collect_time(*exit_time, tz, "出场"), notes=notes, **raw,
+                entry_time=collect_time(*entry_time, tz, "开仓"),
+                entry_status=PENDING_ENTRY if pending else "",
+                exit_time=collect_time(*exit_time, tz, "平仓"), notes=notes, **raw,
+                tags=tuple(dict.fromkeys(tag.strip() for tag in tags if tag.strip())),
             )
             saved = store.save_trade(data, original=original, removed=removed, images=images)
         except (OSError, ValueError) as exc:
@@ -333,7 +425,8 @@ def order_editor(store, settings, symbols, tz, original):
 
 @st.dialog("确认删除订单")
 def delete_dialog(store, trade):
-    st.write(f"删除 {trade.inputs.symbol or '未填写标的'} · {trade.id[:8]}？截图文件会保留。")
+    st.write(f"确定删除订单 {trade.inputs.symbol or '未填写标的'} · {trade.id[:8]} 吗？")
+    st.caption("点击「确认删除」后才会移除这笔订单。截图文件会保留。")
     keep, delete = st.columns(2)
     if keep.button("取消删除", width="stretch"):
         st.rerun()
@@ -347,37 +440,55 @@ def delete_dialog(store, trade):
 
 
 @st.dialog("查看截图", width="large")
-def image_dialog(contents):
-    st.image(contents, width="stretch")
+def image_dialog(store, trade, names):
+    available = [name for name in names if store.screenshot_path(trade.id, name).is_file()]
+    if not available:
+        st.warning("截图文件已不存在。")
+        return
+    index = 0
+    if len(available) > 1:
+        index = st.selectbox(
+            "选择截图", range(len(available)), format_func=lambda i: f"截图 {i + 1} / {len(available)}",
+            key=f"preview-{trade.id}",
+        )
+    try:
+        contents = store.screenshot_path(trade.id, available[index]).read_bytes()
+        with Image.open(BytesIO(contents)) as image:
+            width, height = image.size
+            image.verify()
+        url = runtime.get_instance().media_file_mgr.add(contents, "image/png", "order-screenshot-preview")
+        screenshot_viewer(key=f"viewer-{available[index]}", data={"url": url, "width": width, "height": height})
+    except (OSError, ValueError, Image.DecompressionBombError):
+        st.warning("截图缺失或损坏。")
 
 
 def detail_page(store, trade, result, settings, tz):
     st.header("订单详情")
-    back, edit, delete, _ = st.columns([1.2, 1, 1, 4])
-    back.button("返回列表", on_click=open_screen, args=("list",))
-    edit.button("编辑订单", type="primary", on_click=open_screen, args=("edit", trade))
-    if delete.button("删除订单"):
-        delete_dialog(store, trade)
+    with st.container(horizontal=True):
+        st.button("返回列表", icon=":material/arrow_back:", on_click=open_screen, args=("list",))
+        st.button("编辑订单", type="primary", icon=":material/edit:", on_click=open_screen, args=("edit", trade))
+        if st.button("删除订单", icon=":material/delete:"):
+            delete_dialog(store, trade)
     for error in result.errors:
         st.error(error)
 
     currency = settings.currency
-    summary = st.columns(4)
-    summary[0].metric("状态", result.status)
-    summary[1].metric(f"净收益 ({currency})", digits(result.net))
-    summary[2].metric("计划盈亏比", digits(result.planned_rr, 4))
-    summary[3].metric("实际收益 R 倍数", digits(result.net_r, 4))
+    summary = st.container(key="performance_summary").columns(4)
+    summary[0].metric("状态", result.status, border=True)
+    summary[1].metric(f"净收益 ({currency})", digits(result.net), border=True)
+    summary[2].metric("计划盈亏比", digits(result.planned_rr), border=True)
+    summary[3].metric("实际收益 R 倍数", digits(result.net_r), border=True)
     data = trade.inputs
     fields = {
         "订单 ID": trade.id, "交易标的": data.symbol, "交易方向": data.direction,
-        "入场方式": data.entry_method, "入场时间": data.entry_time, "出场时间": data.exit_time,
-        **{label: getattr(data, key) for key, label in PRICE_LABELS.items()},
+        "入场方式": data.entry_method, "开仓时间": data.entry_time, "平仓时间": data.exit_time,
+        **{label: display_input(getattr(data, key), label) for key, label in PRICE_LABELS.items()},
         "创建时间": display_time(parse_time(trade.created_at), tz),
         "更新时间": display_time(parse_time(trade.updated_at), tz),
     }
     results = {
         "初始风险价差": digits(result.price_risk), "初始止损幅度": percent(result.stop_ratio),
-        "模拟持仓数量": digits(result.quantity, 8),
+        "模拟持仓数量": digits(result.quantity),
         "开仓名义价值": digits(result.entry_value), "平仓名义价值": digits(result.exit_value),
         "毛收益": digits(result.gross), "入场成交类型": result.entry_type,
         "出场成交类型": result.exit_type, "出场原因": result.exit_reason,
@@ -395,7 +506,12 @@ def detail_page(store, trade, result, settings, tz):
     with st.expander("订单费率快照"):
         cols = st.columns(4)
         for col, (key, label) in zip(cols, RATE_LABELS.items()):
-            col.metric(label, f"{digits(getattr(trade.rates, key) * 100, 8)}%")
+            col.metric(label, percent(getattr(trade.rates, key)))
+    st.subheader("标签")
+    if data.tags:
+        st.html('<div class="order-tags">' + "".join(f"<span>{escape(tag)}</span>" for tag in data.tags) + "</div>")
+    else:
+        st.caption("暂无标签。")
     st.subheader("备注")
     st.text(data.notes or "—")
     st.subheader("截图")
@@ -409,42 +525,54 @@ def detail_page(store, trade, result, settings, tz):
             try:
                 contents = store.screenshot_path(trade.id, name).read_bytes()
                 with Image.open(BytesIO(contents)) as image:
-                    image.thumbnail((640, 420))
+                    image.thumbnail((640, 420), Image.Resampling.LANCZOS)
                     st.image(image, width="stretch")
                 if st.button(f"放大截图 {index + 1}", key=f"image-{index}"):
-                    image_dialog(contents)
+                    image_dialog(store, trade, [name])
             except (OSError, ValueError, Image.DecompressionBombError):
                 st.warning(f"截图 {index + 1} 缺失或损坏。")
 
 
 def statistics_page(rows, symbols, settings, tz):
     st.header("汇总统计")
-    filters = filters_panel(symbols, settings.time_zone, "stats")
+    filters = filters_panel(symbols, settings.time_zone, "stats", st.expander("筛选条件", icon=":material/tune:"))
     if filters is None:
         return
     rows = filter_rows(rows, filters, tz)
     s = summarize(rows)
     currency = settings.currency
-    metrics = (
-        ("总订单数", s["total"]), ("有效交易笔数", s["valid"]), ("盈利笔数", s["wins"]),
-        ("亏损笔数", s["losses"]), ("保本笔数", s["flat"]), ("胜率", percent(s["win_rate"])),
-        (f"累计净收益 ({currency})", digits(s["net"])), (f"累计毛收益 ({currency})", digits(s["gross"])),
-        (f"累计风险金额 ({currency})", digits(s["risk"])), (f"累计手续费 ({currency})", digits(s["fees"])),
-        (f"累计滑点损耗 ({currency})", digits(s["slippage"])),
+    highlights = (
+        (f"累计净收益 ({currency})", digits(s["net"])), ("胜率", percent(s["win_rate"])),
         (f"最大回撤金额 ({currency})", digits(s["max_drawdown"])),
-        (f"平均单笔净收益 ({currency})", digits(s["avg_net"])),
-        (f"平均盈利金额 ({currency})", digits(s["avg_win"])),
-        (f"平均亏损金额 ({currency})", digits(s["avg_loss"])),
-        ("实际平均盈亏比", digits(s["avg_rr"], 4)), ("Profit Factor", digits(s["profit_factor"], 4)),
-        ("平均持仓时长", duration_text(s["avg_seconds"])),
-        ("最长连续盈利笔数", s["longest_win"]), ("最长连续亏损笔数", s["longest_loss"]),
-        ("数据不完整", s["incomplete"]), ("数据无效", s["invalid"]),
+        ("有效交易笔数", s["valid"]),
     )
-    for index in range(0, len(metrics), 6):
-        for col, (label, value) in zip(st.columns(6), metrics[index:index + 6]):
-            col.metric(label, value, border=True)
+    for col, (label, value) in zip(st.container(key="performance_summary").columns(4), highlights):
+        col.metric(label, value, border=True)
+    groups = {
+        "订单分布": (
+            ("总订单数", s["total"]), ("盈利笔数", s["wins"]), ("亏损笔数", s["losses"]),
+            ("保本笔数", s["flat"]), (PENDING_ENTRY, s["pending_entry"]),
+            ("数据不完整", s["incomplete"]), ("数据无效", s["invalid"]),
+        ),
+        "收益与成本": (
+            (f"累计毛收益 ({currency})", digits(s["gross"])), (f"累计风险金额 ({currency})", digits(s["risk"])),
+            (f"累计手续费 ({currency})", digits(s["fees"])), (f"累计滑点损耗 ({currency})", digits(s["slippage"])),
+            (f"平均单笔净收益 ({currency})", digits(s["avg_net"])), (f"平均盈利金额 ({currency})", digits(s["avg_win"])),
+            (f"平均亏损金额 ({currency})", digits(s["avg_loss"])),
+        ),
+        "交易表现": (
+            ("实际平均盈亏比", digits(s["avg_rr"])), ("Profit Factor", digits(s["profit_factor"])),
+            ("平均持仓时长", duration_text(s["avg_seconds"])), ("最长连续盈利笔数", s["longest_win"]),
+            ("最长连续亏损笔数", s["longest_loss"]),
+        ),
+    }
+    with st.container(border=True):
+        for tab, metrics in zip(st.tabs(list(groups)), groups.values()):
+            for index in range(0, len(metrics), 4):
+                for col, (label, value) in zip(tab.columns(4), metrics[index:index + 4]):
+                    col.metric(label, value)
     if s["untimed"]:
-        st.info(f"{s['untimed']} 笔有效交易缺少出场时间，已计入金额和盈亏比例，未计入时间序列、最大回撤和连盈连亏。")
+        st.info(f"{s['untimed']} 笔有效交易缺少平仓时间，已计入金额和盈亏比例，未计入时间序列、最大回撤和连盈连亏。")
     if not s["valid"]:
         st.info("当前筛选下暂无有效交易。")
         return
@@ -453,8 +581,8 @@ def statistics_page(rows, symbols, settings, tz):
         for index, figure in enumerate(equity_figures(s["curve"], tz, currency)):
             if index % 2 == 0:
                 cols = st.columns(2)
-            cols[index % 2].plotly_chart(figure, theme=None, key=f"curve-{index}")
-    st.plotly_chart(outcome_figure(s), theme=None, key="outcome")
+            cols[index % 2].plotly_chart(figure, key=f"curve-{index}")
+    st.plotly_chart(outcome_figure(s), key="outcome")
 
     st.subheader("分类统计")
     for tab, group in zip(st.tabs(GROUPS), GROUPS):
@@ -471,9 +599,16 @@ def statistics_page(rows, symbols, settings, tz):
 
 
 def main():
-    title, settings_col = st.columns([6, 1], vertical_alignment="center")
-    title.title("Trading Lab V1.0")
-    nav = st.radio("导航", ("订单管理", "汇总统计"), horizontal=True, label_visibility="collapsed")
+    st.html(ROOT / "components" / "workspace.css")
+    with st.container(key="workspace_nav", horizontal=True, vertical_alignment="center"):
+        st.html(
+            '<div class="lab-brand"><span class="lab-mark" aria-hidden="true"><i></i><i></i><i></i></span>'
+            'Trading Lab <small>v1.0</small></div>', width="content",
+        )
+        nav = st.segmented_control(
+            "导航", ("订单管理", "汇总统计"), default="订单管理", required=True, label_visibility="collapsed",
+        )
+        show_settings = st.button("全局设置", icon=":material/settings:", key="workspace_settings")
     try:
         store = Storage(Path(os.environ.get("TRADING_LAB_DATA_DIR", ROOT / "data")))
         settings = store.read_settings()
@@ -482,7 +617,7 @@ def main():
         st.error(f"本地数据读取失败。{exc}")
         return
     st.session_state.store = store
-    if settings_col.button("全局设置", width="stretch"):
+    if show_settings:
         settings_dialog(store, settings)
     notice = st.session_state.pop("notice", None)
     if notice:
@@ -498,14 +633,14 @@ def main():
     if screen == "list":
         orders_page(rows, symbols, settings, tz)
     elif screen == "new":
-        order_editor(store, settings, symbols, tz, None)
+        order_editor(store, settings, symbols, tz, None, {tag for t in trades for tag in t.inputs.tags})
     else:
         match = next(((t, r) for t, r in rows if t.id == st.session_state.order_id), None)
         if match is None:
             st.warning("此订单已不存在。")
             st.button("返回列表", on_click=open_screen, args=("list",))
         elif screen == "edit":
-            order_editor(store, settings, symbols, tz, st.session_state.original)
+            order_editor(store, settings, symbols, tz, st.session_state.original, {tag for t in trades for tag in t.inputs.tags})
         else:
             detail_page(store, *match, settings, tz)
 

@@ -15,10 +15,12 @@ from uuid import UUID, uuid4
 
 from PIL import Image, ImageOps
 
-from .orders import Inputs, RATE_LABELS, Rates, Settings, Trade, check_settings, number, parse_inputs, parse_time
+from .orders import Inputs, PENDING_ENTRY, RATE_LABELS, Rates, Settings, Trade, check_settings, number, parse_inputs, parse_time
 
 INPUT_KEYS = tuple(field.name for field in fields(Inputs))
 CSV_KEYS = ("id", *INPUT_KEYS, "created_at", "updated_at", *RATE_LABELS, "screenshots")
+PRE_TAG_CSV_KEYS = tuple(key for key in CSV_KEYS if key != "tags")
+LEGACY_CSV_KEYS = tuple(key for key in PRE_TAG_CSV_KEYS if key != "entry_status")
 IMAGE_LIMIT = 10 * 1024 * 1024
 IMAGE_FORMATS = {"PNG", "JPEG", "WEBP", "GIF", "BMP"}
 _lock = RLock()
@@ -117,7 +119,7 @@ class Storage:
         try:
             with self.csv_path.open(encoding="utf-8-sig", newline="") as stream:
                 reader = csv.DictReader(stream, strict=True)
-                if reader.fieldnames != list(CSV_KEYS):
+                if tuple(reader.fieldnames or ()) not in (CSV_KEYS, PRE_TAG_CSV_KEYS, LEGACY_CSV_KEYS):
                     raise ValueError("CSV 表头不匹配。")
                 for row in reader:
                     line = reader.line_num
@@ -131,8 +133,11 @@ class Storage:
                     names = _list_of_strings(json.loads(row["screenshots"]))
                     for name in names:
                         self.screenshot_path(trade_id, name)
+                    if row.get("entry_status") == "挂单未进场":
+                        row["entry_status"] = PENDING_ENTRY
+                    row["tags"] = _list_of_strings(json.loads(row.get("tags") or "[]"))
                     trades.append(Trade(
-                        trade_id, Inputs(**{key: row[key] for key in INPUT_KEYS}), _read_rates(row),
+                        trade_id, Inputs(**{key: row[key] for key in INPUT_KEYS if key in row}), _read_rates(row),
                         row["created_at"], row["updated_at"], names,
                     ))
                     seen.add(trade_id)
@@ -147,6 +152,7 @@ class Storage:
         for trade in trades:
             writer.writerow({
                 "id": trade.id, **asdict(trade.inputs), **asdict(trade.rates),
+                "tags": json.dumps(trade.inputs.tags, ensure_ascii=False),
                 "created_at": trade.created_at, "updated_at": trade.updated_at,
                 "screenshots": json.dumps(trade.screenshots, ensure_ascii=False),
             })

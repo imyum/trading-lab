@@ -5,7 +5,7 @@ from datetime import date, timezone
 from decimal import Decimal, localcontext
 
 from .calculations import Result
-from .orders import Trade, parse_time
+from .orders import PENDING_ENTRY, Trade, parse_time
 
 ZERO = Decimal(0)
 Row = tuple[Trade, Result]
@@ -62,7 +62,7 @@ def _seconds(result: Result) -> Decimal:
 
 
 def summarize(rows: list[Row]) -> dict:
-    valid = [(trade, result) for trade, result in rows if result.net is not None]
+    valid = [(trade, result) for trade, result in rows if result.counts_as_trade]
     wins = [result.net for _, result in valid if result.net > 0]
     losses = [result.net for _, result in valid if result.net < 0]
     timed = sorted(
@@ -92,6 +92,7 @@ def summarize(rows: list[Row]) -> dict:
         return {
             "total": len(rows), "valid": len(valid), "wins": len(wins), "losses": len(losses),
             "flat": len(valid) - len(wins) - len(losses),
+            "pending_entry": sum(result.status == PENDING_ENTRY for _, result in rows),
             "incomplete": sum(result.status == "数据不完整" for _, result in rows),
             "invalid": sum(result.status == "数据无效" for _, result in rows),
             "untimed": len(valid) - len(timed), "win_rate": _ratio(len(wins), len(valid)),
@@ -119,7 +120,7 @@ def classify(rows: list[Row], group: str) -> list[dict]:
     }
     buckets = {}
     for trade, result in rows:
-        if result.net is not None:
+        if result.counts_as_trade:
             key = selectors[group](trade, result) or "未填写"
             buckets.setdefault(key, []).append(result)
     with localcontext() as ctx:

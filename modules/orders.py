@@ -8,7 +8,8 @@ import re
 DIRECTIONS = ("做多", "做空")
 ENTRIES = ("回调挂单", "趋势追单")
 EXITS = ("初始止盈", "初始止损", "其他出场")
-OUTCOMES = ("盈利", "亏损", "保本", "数据不完整", "数据无效")
+PENDING_ENTRY = "挂单未成交"
+OUTCOMES = ("盈利", "亏损", "保本", PENDING_ENTRY, "数据不完整", "数据无效")
 RATE_LABELS = {
     "maker_fee": "Maker 手续费",
     "taker_fee": "Taker 手续费",
@@ -54,6 +55,8 @@ class Inputs:
     take_profit: str = ""
     risk: str = ""
     notes: str = ""
+    entry_status: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,8 @@ def check_settings(settings: Settings) -> None:
 def parse_inputs(data: Inputs) -> tuple[dict, list[str]]:
     parsed = {}
     errors = []
+    if data.entry_status not in ("", PENDING_ENTRY):
+        errors.append("进场状态无效。")
     for key, label in PRICE_LABELS.items():
         try:
             value = number(getattr(data, key), label)
@@ -125,7 +130,7 @@ def parse_inputs(data: Inputs) -> tuple[dict, list[str]]:
         except ValueError as exc:
             errors.append(str(exc))
             parsed[key] = None
-    for key, label in (("entry_time", "入场时间"), ("exit_time", "出场时间")):
+    for key, label in (("entry_time", "开仓时间"), ("exit_time", "平仓时间")):
         try:
             parsed[key] = parse_time(getattr(data, key))
         except ValueError:
@@ -147,5 +152,5 @@ def parse_inputs(data: Inputs) -> tuple[dict, list[str]]:
             errors.append("多单初始止盈须高于入场价，空单初始止盈须低于入场价。")
     start, end = parsed["entry_time"], parsed["exit_time"]
     if start is not None and end is not None and end < start:
-        errors.append("出场时间不得早于入场时间。")
+        errors.append("平仓时间不得早于开仓时间。")
     return parsed, errors

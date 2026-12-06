@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 
-from .orders import ENTRIES, Trade, parse_inputs
+from .orders import ENTRIES, PENDING_ENTRY, Trade, parse_inputs
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,10 @@ class Result:
     slippage: Decimal | None = None
     net: Decimal | None = None
     net_r: Decimal | None = None
+
+    @property
+    def counts_as_trade(self) -> bool:
+        return self.net is not None and self.status != PENDING_ENTRY
 
 
 def calculate(trade: Trade) -> Result:
@@ -64,10 +68,16 @@ def calculate(trade: Trade) -> Result:
         ctx.prec = 160
         price_risk = abs(entry - stop) if entry is not None and stop is not None else None
         stop_ratio = price_risk / entry if price_risk is not None else None
+        planned_rr = abs(take - entry) / price_risk if take is not None and price_risk is not None else None
+        if trade.inputs.entry_status == PENDING_ENTRY:
+            return Result(
+                status=PENDING_ENTRY, entry_time=entry_time, exit_time=exit_time,
+                duration=duration, exit_reason=exit_reason, risk=risk, price_risk=price_risk,
+                stop_ratio=stop_ratio, planned_rr=planned_rr, gross=Decimal(0), net=Decimal(0),
+            )
         quantity = risk / price_risk if risk is not None and price_risk is not None else None
         entry_value = entry * quantity if quantity is not None else None
         exit_value = exit_price * quantity if quantity is not None and exit_price is not None else None
-        planned_rr = abs(take - entry) / price_risk if take is not None and price_risk is not None else None
         gross = direction * (exit_price - entry) * quantity if exit_value is not None and direction else None
 
         entry_fee_rate = getattr(rates, f"{entry_type.lower()}_fee") if entry_type else None

@@ -1,13 +1,28 @@
 [theme]
-base = "dark"
-primaryColor = "#568BFF"
-backgroundColor = "#10141E"
-secondaryBackgroundColor = "#1B2230"
-textColor = "#E5EAF4"
 font = "sans serif"
+baseRadius = "0.55rem"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#116B62"
+backgroundColor = "#F7F9F8"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#182E30"
+borderColor = "#CEDBD7"
+dataframeHeaderBackgroundColor = "#E7EFEC"
+dataframeBorderColor = "#D7E1DE"
+
+[theme.dark]
+primaryColor = "#237C70"
+backgroundColor = "#101B1D"
+secondaryBackgroundColor = "#19292B"
+textColor = "#E3EFEC"
+borderColor = "#354A4C"
+dataframeHeaderBackgroundColor = "#263A3C"
+dataframeBorderColor = "#34494A"
 
 [client]
-toolbarMode = "minimal"
+toolbarMode = "viewer"
 
 [server]
 address = "127.0.0.1"

@@ -1,3 +1,4 @@
+import csv
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -11,7 +12,7 @@ from PIL import Image
 
 from modules.calculations import calculate
 from modules.charts import equity_figures, outcome_figure
-from modules.orders import Inputs, Rates, Settings, Trade, zone
+from modules.orders import Inputs, PENDING_ENTRY, Rates, Settings, Trade, zone
 from modules.statistics import Filters, classify, filter_rows, summarize
 from modules.storage import Storage
 
@@ -139,6 +140,39 @@ class Persistence(unittest.TestCase):
         self.assertEqual(calculate(edited).net, D("39.912"))
         self.assertEqual(calculate(second).net, D("35.6"))
         self.assertEqual(calculate(empty).status, "数据不完整")
+
+    def test_pending_entry_with_legacy_csv_and_later_fill(self):
+        existing = self.store.save_trade(SHORT)
+        with self.store.csv_path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            legacy_keys = [key for key in reader.fieldnames if key not in ("entry_status", "tags")]
+            records = list(reader)
+        with self.store.csv_path.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.DictWriter(stream, legacy_keys, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(records)
+        self.assertEqual(self.store.list_trades(), [existing])
+        pending = self.store.save_trade(replace(LONG, entry_status=PENDING_ENTRY), images=(png(),))
+        self.assertEqual(Storage(self.root).list_trades(), [existing, pending])
+        result = calculate(pending)
+        self.assertEqual(result.status, PENDING_ENTRY)
+        self.assertEqual(result.entry_time.isoformat(), ENTRY)
+        self.assertEqual(result.exit_time.isoformat(), EXIT)
+        self.assertEqual(result.duration.total_seconds(), 318)
+        self.assertEqual((result.exit_reason, result.risk, result.planned_rr), ("初始止盈", D(10), D(4)))
+        self.assertEqual((result.gross, result.net), (0, 0))
+        partial = calculate(make_trade(Inputs(entry_status=PENDING_ENTRY, entry_time=ENTRY)))
+        self.assertEqual((partial.entry_time.isoformat(), partial.exit_time, partial.net), (ENTRY, None, 0))
+        self.assertIsNone(partial.planned_rr)
+        self.assertIsNone(result.entry_fee)
+        rows = [(existing, calculate(existing))]
+        mixed = [*rows, (pending, result)]
+        self.assertEqual(summarize(mixed), {**summarize(rows), "total": 2, "pending_entry": 1})
+        self.assertEqual(classify(mixed, "交易标的"), classify(rows, "交易标的"))
+        self.assertEqual(filter_rows(mixed, Filters(status=(PENDING_ENTRY,)), zone("UTC")), [(pending, result)])
+        filled = self.store.save_trade(LONG, original=pending)
+        self.assertEqual((filled.id, filled.screenshots), (pending.id, pending.screenshots))
+        self.assertEqual(calculate(filled).status, "盈利")
 
     def test_backup_limit_and_stale_edit(self):
         original = self.store.save_trade(LONG)
