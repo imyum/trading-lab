@@ -69,13 +69,13 @@ def calculate(trade: Trade) -> Result:
         price_risk = abs(entry - stop) if entry is not None and stop is not None else None
         stop_ratio = price_risk / entry if price_risk is not None else None
         planned_rr = abs(take - entry) / price_risk if take is not None and price_risk is not None else None
+        quantity = risk / price_risk if risk is not None and price_risk is not None else None
         if trade.inputs.entry_status == PENDING_ENTRY:
             return Result(
                 status=PENDING_ENTRY, entry_time=entry_time, exit_time=exit_time,
                 duration=duration, exit_reason=exit_reason, risk=risk, price_risk=price_risk,
-                stop_ratio=stop_ratio, planned_rr=planned_rr, gross=Decimal(0), net=Decimal(0),
+                stop_ratio=stop_ratio, planned_rr=planned_rr, quantity=quantity, gross=Decimal(0), net=Decimal(0),
             )
-        quantity = risk / price_risk if risk is not None and price_risk is not None else None
         entry_value = entry * quantity if quantity is not None else None
         exit_value = exit_price * quantity if quantity is not None and exit_price is not None else None
         gross = direction * (exit_price - entry) * quantity if exit_value is not None and direction else None

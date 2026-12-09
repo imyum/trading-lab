@@ -43,6 +43,22 @@ def filter_rows(rows: list[Row], filters: Filters, tz: timezone) -> list[Row]:
     return filtered
 
 
+def group_by_close_day(rows: list[Row], tz: timezone) -> tuple[dict[date, list[Row]], int]:
+    days: dict[date, list[Row]] = {}
+    untimed = 0
+    for trade, result in rows:
+        if not result.counts_as_trade:
+            continue
+        if result.exit_time is None:
+            untimed += 1
+            continue
+        day = result.exit_time.astimezone(tz).date()
+        days.setdefault(day, []).append((trade, result))
+    for trades in days.values():
+        trades.sort(key=lambda row: (row[1].exit_time, parse_time(row[0].created_at), row[0].id))
+    return days, untimed
+
+
 def _ratio(numerator: Decimal | int, denominator: Decimal | int) -> Decimal | None:
     return Decimal(numerator) / Decimal(denominator) if denominator else None
 

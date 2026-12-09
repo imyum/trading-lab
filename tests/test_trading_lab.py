@@ -13,7 +13,7 @@ from PIL import Image
 from modules.calculations import calculate
 from modules.charts import equity_figures, outcome_figure
 from modules.orders import Inputs, PENDING_ENTRY, Rates, Settings, Trade, zone
-from modules.statistics import Filters, classify, filter_rows, summarize
+from modules.statistics import Filters, classify, filter_rows, group_by_close_day, summarize
 from modules.storage import Storage
 
 D = Decimal
@@ -161,6 +161,7 @@ class Persistence(unittest.TestCase):
         self.assertEqual(result.duration.total_seconds(), 318)
         self.assertEqual((result.exit_reason, result.risk, result.planned_rr), ("初始止盈", D(10), D(4)))
         self.assertEqual((result.gross, result.net), (0, 0))
+        self.assertEqual(result.quantity, D(2))
         partial = calculate(make_trade(Inputs(entry_status=PENDING_ENTRY, entry_time=ENTRY)))
         self.assertEqual((partial.entry_time.isoformat(), partial.exit_time, partial.net), (ENTRY, None, 0))
         self.assertIsNone(partial.planned_rr)
@@ -213,6 +214,18 @@ class Persistence(unittest.TestCase):
 
 
 class Statistics(unittest.TestCase):
+    def test_calendar_groups_valid_trades_at_local_close(self):
+        close = "2024-01-31T16:00:00+00:00"
+        inputs = [replace(LONG, exit_time=close), replace(SHORT, exit_time=close), OTHER,
+                  replace(LONG, entry_status=PENDING_ENTRY), Inputs(exit_time=close)]
+        rows = [(trade, calculate(trade)) for trade in map(make_trade, inputs)]
+        for tz, day in [("UTC+8", date(2024, 2, 1)), ("UTC", date(2024, 1, 31))]:
+            days, untimed = group_by_close_day(rows, zone(tz))
+            self.assertEqual(list(days), [day])
+            self.assertEqual(untimed, 1)
+            self.assertEqual(len(days[day]), 2)
+            self.assertEqual(sum(result.net for _, result in days[day]), D("9.051"))
+
     def setUp(self):
         trades = [
             make_trade(SHORT), make_trade(OTHER), make_trade(LONG),

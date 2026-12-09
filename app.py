@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+from calendar import Calendar
 from datetime import date, datetime
 from decimal import Decimal, localcontext
 from io import BytesIO
@@ -20,7 +21,7 @@ from modules.orders import (
     DIRECTIONS, ENTRIES, EXITS, OUTCOMES, PENDING_ENTRY, PRICE_LABELS, RATE_LABELS,
     Inputs, Rates, Settings, number, parse_time, zone,
 )
-from modules.statistics import Filters, GROUPS, classify, filter_rows, summarize
+from modules.statistics import Filters, GROUPS, classify, filter_rows, group_by_close_day, summarize
 from modules.storage import IMAGE_LIMIT, Storage, screenshot_png
 
 ROOT = Path(__file__).resolve().parent
@@ -55,6 +56,14 @@ order_table = st.components.v2.component(
 )
 
 
+calendar_grid = st.components.v2.component(
+    "trading_lab_calendar",
+    html='<div class="scroll"><div class="month" role="group" aria-label="平仓盈亏月历"></div></div>',
+    css=(ROOT / "components" / "calendar.css").read_text(encoding="utf-8"),
+    js=(ROOT / "components" / "calendar.js").read_text(encoding="utf-8"),
+)
+
+
 screenshot_viewer = st.components.v2.component(
     "trading_lab_screenshot_viewer",
     html=('<div class="tools"><label><input type="checkbox"> 原始尺寸</label>'
@@ -80,6 +89,16 @@ def digits(value):
     if value == Decimal("Infinity"):
         return "∞"
     return f"{value:z,.2f}".rstrip("0").rstrip(".")
+
+
+def position_size_text(result):
+    if result.quantity is None:
+        return "—"
+    with localcontext() as ctx:
+        ctx.prec = 10
+        value = result.quantity.normalize()
+    text = format(value, "f" if -8 <= value.adjusted() < 14 else "E")
+    return f"{text}（计划）" if result.status == PENDING_ENTRY else text
 
 
 def percent(value):
@@ -202,7 +221,7 @@ def orders_page(rows, symbols, settings, tz):
     currency = settings.currency
     columns = [
         "交易标的", "状态", "净收益", "开仓时间", "平仓时间", "交易方向", "入场方式",
-        "出场原因", "风险金额", "计划盈亏比", "持仓时长", "订单 ID", "备注", "标签", "操作",
+        "出场原因", "风险金额", "持仓量", "计划盈亏比", "持仓时长", "订单 ID", "备注", "标签", "操作",
     ]
     with ledger.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
         st.subheader("订单列表", width="content")
@@ -238,6 +257,7 @@ def orders_page(rows, symbols, settings, tz):
         "状态": lambda trade, r: r.status,
         f"净收益 ({currency})": lambda trade, r: r.net,
         f"风险金额 ({currency})": lambda trade, r: r.risk,
+        "持仓量": lambda trade, r: r.quantity,
         "计划盈亏比": lambda trade, r: r.planned_rr,
         "持仓时长": lambda trade, r: r.duration,
         "订单 ID": lambda trade, r: trade.id,
@@ -259,7 +279,7 @@ def orders_page(rows, symbols, settings, tz):
         ), "cells": [
             trade.inputs.symbol or "—", result.status, digits(result.net), display_time(result.entry_time, tz),
             display_time(result.exit_time, tz), trade.inputs.direction or "—", trade.inputs.entry_method or "—",
-            result.exit_reason or "—", digits(result.risk), digits(result.planned_rr),
+            result.exit_reason or "—", digits(result.risk), position_size_text(result), digits(result.planned_rr),
             duration_text(result.duration.total_seconds() if result.duration is not None else None), trade.id[:8],
             trade.inputs.notes, trade.inputs.tags,
         ]}
@@ -474,11 +494,13 @@ def detail_page(store, trade, result, settings, tz):
         st.error(error)
 
     currency = settings.currency
-    summary = st.container(key="performance_summary").columns(4)
+    summary = st.container(key="performance_summary").columns(5)
     summary[0].metric("状态", result.status, border=True)
     summary[1].metric(f"净收益 ({currency})", digits(result.net), border=True)
     summary[2].metric("计划盈亏比", digits(result.planned_rr), border=True)
     summary[3].metric("实际收益 R 倍数", digits(result.net_r), border=True)
+    summary[4].metric("持仓量", position_size_text(result), border=True,
+                      help="风险金额 ÷ |开仓价 − 初始止损价|，以标的数量计。挂单未成交时显示计划数量。")
     data = trade.inputs
     fields = {
         "订单 ID": trade.id, "交易标的": data.symbol, "交易方向": data.direction,
@@ -489,7 +511,6 @@ def detail_page(store, trade, result, settings, tz):
     }
     results = {
         "初始风险价差": digits(result.price_risk), "初始止损幅度": percent(result.stop_ratio),
-        "模拟持仓数量": digits(result.quantity),
         "开仓名义价值": digits(result.entry_value), "平仓名义价值": digits(result.exit_value),
         "毛收益": digits(result.gross), "入场成交类型": result.entry_type,
         "出场成交类型": result.exit_type, "出场原因": result.exit_reason,
@@ -532,6 +553,62 @@ def detail_page(store, trade, result, settings, tz):
                     image_dialog(store, trade, [name])
             except (OSError, ValueError, Image.DecompressionBombError):
                 st.warning(f"截图 {index + 1} 缺失或损坏。")
+
+
+def calendar_page(rows, settings, tz):
+    st.header("盈亏日历")
+    st.caption(f"按平仓时间（{settings.time_zone}）归属日期，净收益已扣除手续费与滑点，单位为 {settings.currency}。")
+    days, untimed = group_by_close_day(rows, tz)
+    if untimed:
+        st.info(f"有 {untimed} 笔有效交易缺少平仓时间，补录后即可归入日历。")
+
+    today = datetime.now(tz).date()
+    latest = max(days, default=today)
+    first_year = min(min(days, default=today).year, today.year)
+    last_year = max(latest.year, today.year)
+    with st.container(horizontal=True):
+        year = st.selectbox("年份", range(first_year, last_year + 1), index=latest.year - first_year,
+                            width=140, key="calendar-year")
+        month = st.selectbox("月份", range(1, 13), index=latest.month - 1, format_func=lambda m: f"{m} 月",
+                             width=120, key="calendar-month")
+
+    weeks = Calendar().monthdayscalendar(year, month)
+    month_days = {day.day: trades for day, trades in days.items() if (day.year, day.month) == (year, month)}
+    with localcontext() as ctx:
+        ctx.prec = 180
+        nets = {day: sum(result.net for _, result in trades) for day, trades in month_days.items()}
+        month_net = sum(nets.values(), Decimal(0))
+    cols = st.container(key="performance_summary").columns(3)
+    cols[0].metric(f"月度净收益 ({settings.currency})", digits(month_net), border=True)
+    cols[1].metric("平仓笔数", sum(map(len, month_days.values())), border=True)
+    cols[2].metric("有平仓的天数", len(month_days), border=True)
+
+    selected = st.session_state.get("calendar_selection")
+    if selected is None or (selected.year, selected.month) != (year, month) or selected.day not in month_days:
+        selected = date(year, month, max(month_days)) if month_days else None
+    cells = []
+    for week in weeks:
+        for day in week:
+            cell = {"day": day}
+            if day in nets:
+                net = nets[day]
+                cell.update(net=digits(net), count=len(month_days[day]),
+                            outcome="盈利" if net > 0 else "亏损" if net < 0 else "保本")
+            cells.append(cell)
+    clicked = calendar_grid(data={"cells": cells, "selected": selected.day if selected else None},
+                            key=f"close-grid-{year}-{month}", on_day_change=lambda: None).day
+    if clicked in month_days and clicked != selected.day:
+        st.session_state.calendar_selection = date(year, month, clicked)
+        st.rerun()
+    if selected is None:
+        st.caption("本月暂无有效平仓交易。")
+        return
+    st.subheader(f"{selected.month} 月 {selected.day} 日 · 平仓明细")
+    st.dataframe([{
+        "平仓时间": display_time(result.exit_time, tz), "交易标的": trade.inputs.symbol,
+        "方向": trade.inputs.direction, "毛收益": digits(result.gross), "手续费": digits(result.fees),
+        "滑点损耗": digits(result.slippage), f"净收益 ({settings.currency})": digits(result.net),
+    } for trade, result in month_days[selected.day]], hide_index=True, width="stretch")
 
 
 def statistics_page(rows, symbols, settings, tz):
@@ -607,7 +684,7 @@ def main():
             f'Trading Lab <small>v{VERSION}</small></div>', width="content",
         )
         nav = st.segmented_control(
-            "导航", ("订单管理", "汇总统计"), default="订单管理", required=True, label_visibility="collapsed",
+            "导航", ("订单管理", "汇总统计", "盈亏日历"), default="订单管理", required=True, label_visibility="collapsed",
         )
         show_settings = st.button("全局设置", icon=":material/settings:", key="workspace_settings")
     try:
@@ -627,6 +704,9 @@ def main():
     symbols = sorted({*settings.used_symbols, *(trade.inputs.symbol for trade in trades)} - {""})
     tz = zone(settings.time_zone)
     rows = [(trade, calculate(trade)) for trade in trades]
+    if nav == "盈亏日历":
+        calendar_page(rows, settings, tz)
+        return
     if nav == "汇总统计":
         statistics_page(rows, symbols, settings, tz)
         return

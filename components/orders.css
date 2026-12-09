@@ -11,7 +11,7 @@ td, th { text-align: start; padding: .5rem .65rem; border-bottom: 1px solid var(
 th { position: sticky; top: 0; z-index: 2; background: var(--st-secondary-background-color); }
 tr:last-child td { border-bottom: 0; }
 tr:hover td { background-color: var(--st-secondary-background-color); }
-td:nth-child(3), td:nth-child(9), td:nth-child(10) { text-align: end; }
+td:nth-child(3), td:nth-child(9), td:nth-child(10), td:nth-child(11) { text-align: end; }
 tr[data-status="盈利"] :is(td:nth-child(2), td:nth-child(3)) { color: color-mix(in srgb, #15967f 72%, var(--st-text-color)); }
 tr[data-status="亏损"] :is(td:nth-child(2), td:nth-child(3)) { color: color-mix(in srgb, #db4654 75%, var(--st-text-color)); }
 tr[data-status="挂单未成交"] td:nth-child(2) { color: color-mix(in srgb, #b27924 65%, var(--st-text-color)); }
