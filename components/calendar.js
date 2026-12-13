@@ -21,12 +21,12 @@ export default function ({parentElement, data, setTriggerValue}) {
             tile.dataset.day = cell.day;
             tile.dataset.outcome = cell.outcome;
             tile.setAttribute("aria-pressed", String(data.selected === cell.day));
-            tile.setAttribute("aria-label", cell.day + " 日，" + cell.outcome + "，净收益 " + cell.net + "，" + cell.count + " 笔");
+            tile.setAttribute("aria-label", cell.day + " 日，" + cell.outcome + "，净 R " + cell.multiple + "，净收益 " + cell.net + "，" + cell.count + " 笔");
             const amount = document.createElement("strong");
-            amount.textContent = (cell.outcome === "盈利" ? "+" : "") + cell.net;
+            amount.textContent = (cell.outcome === "盈利" ? "+" : "") + cell.multiple + " R";
             amount.title = amount.textContent;
             const count = document.createElement("small");
-            count.textContent = cell.count + " 笔";
+            count.textContent = cell.net + " · " + cell.count + " 笔";
             tile.append(amount, count);
             tile.onclick = () => setTriggerValue("day", cell.day);
         }

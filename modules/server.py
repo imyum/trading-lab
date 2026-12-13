@@ -1,0 +1,213 @@
+"""A single ephemeral loopback server per desktop window."""
+import base64
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import datetime
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+from pathlib import Path
+from secrets import token_urlsafe
+from threading import Event, Lock, Thread
+
+from PIL import Image
+
+from .calculations import calculate
+from .diary import Diary
+from .market import candles, required_days
+from .orders import Inputs, Rates, Settings, zone, parse_time
+from .storage import Storage, atomic_write
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = {"diary.js": ("diary.js", "text/javascript"), "diary.css": ("diary.css", "text/css"),
+          "quill.js": ("quill.js", "text/javascript"), "quill.snow.css": ("quill.snow.css", "text/css"),
+          "": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
+          "vue.runtime.global.prod.js": ("vue.runtime.global.prod.js", "text/javascript"),
+          "pickers.js": ("pickers.js", "text/javascript"), "dates.js": ("dates.js", "text/javascript"),
+          "analytics.js": ("analytics.js", "text/javascript"), "app.js": ("app.js", "text/javascript")}
+
+
+def encode(obj):
+    return json.dumps(obj, ensure_ascii=False, default=str).encode()
+
+
+def serialize(trade, tz):
+    result = calculate(trade)
+    raw = asdict(trade)
+    for key in ("entry_time", "exit_time"):
+        t = getattr(result, key)
+        raw[key] = t.astimezone(tz).replace(tzinfo=None).isoformat() if t else ""
+        raw[key + "_ms"] = t.timestamp() * 1000 if t else None
+    raw["calc"] = {key: float(v) if isinstance(v, Decimal) else v for key, v in asdict(result).items()
+                   if key not in ("entry_time", "exit_time", "duration")}
+    return raw
+
+
+class Journal:
+    def __init__(self, data, cache=None):
+        self.store = Storage(data)
+        self.cache = cache or data.parent / ".market-cache"
+        self.diary = Diary(data / "diary")
+        self.notes = data / "review-v2.json"
+        self.lock = Lock()
+        self.sync_lock = Lock()
+        self.closing = Event()
+        self.progress = ""
+
+    def reviews(self):
+        return json.loads(self.notes.read_text("utf-8")) if self.notes.exists() else {}
+
+    def snapshot(self):
+        with self.lock:
+            settings = self.store.read_settings()
+            trades = self.store.list_trades()
+            tz = zone(settings.time_zone)
+            return dict(settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
+                        orders=[serialize(t, tz) for t in trades], reviews=self.reviews(),
+                        days=required_days(trades), progress=self.progress)
+
+    def market(self, sync=False):
+        days = required_days(self.store.list_trades())
+        if sync:
+            if not self.sync_lock.acquire(False):
+                raise ValueError("行情正在同步中")
+            try:
+                for i, day in enumerate(days):
+                    if self.closing.is_set():
+                        break
+                    self.progress = f"{i+1} / {len(days)} 天"
+                    candles(self.cache, [day], True, self.closing)
+            finally:
+                self.progress = ""
+                self.sync_lock.release()
+        return candles(self.cache, days)
+
+    def update(self, action, body):
+        if action == "sync":
+            return self.market(True)
+        with self.lock:
+            if action in ("diary-save", "diary-trash", "diary-photo"):
+                return self.diary.update(action, body)
+            if action == "journal":
+                items = self.reviews()
+                key = body["key"]
+                if items.get(key) != body.get("original"):
+                    raise ValueError("记录已更新，请刷新后再修改。")
+                items[key] = {k: str(body.get(k, "")) for k in ("note", "grade", "mistake", "next")}
+                atomic_write(self.notes, encode(items))
+                return items[key]
+            if action == "settings":
+                rates = Rates(**{k: Decimal(str(v)) for k, v in body["rates"].items()})
+                self.store.save_settings(Settings(rates, body["default_symbol"], body["time_zone"], body["currency"]))
+                return {}
+            original = None
+            if body.get("id"):
+                trades = self.store.list_trades()
+                original = trades[Storage._find(trades, body["id"], body["revision"])]
+            if action == "delete" and original:
+                self.store.delete_trade(original)
+                return {}
+            if action != "save":
+                raise ValueError("操作无效")
+            raw = body["inputs"]
+            tz = zone(self.store.read_settings().time_zone)
+            for key in ("entry_time", "exit_time"):
+                if not raw[key]:
+                    continue
+                stamp = datetime.fromisoformat(raw[key]).replace(tzinfo=tz)
+                before = getattr(original.inputs, key) if original else ""
+                raw[key] = before if before and parse_time(before) == stamp else stamp.isoformat()
+            raw["tags"] = tuple(dict.fromkeys(v.strip() for v in raw["tags"] if v.strip()))
+            images = tuple(base64.b64decode(b, validate=True) for b in body["images"])
+            saved = self.store.save_trade(Inputs(**raw), original=original,
+                                          removed=tuple(body["removed"]), images=images)
+            return {"id": saved.id}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_data(self, data, mime, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_app(self):
+        server = self.server
+        journal = server.journal
+        if self.headers.get("Host") != server.host or not self.path.startswith(server.prefix):
+            self.send_error(404)
+            return
+        path = self.path[len(server.prefix):]
+        try:
+            if self.command == "POST":
+                length = int(self.headers.get("Content-Length", 0))
+                if (self.headers.get("X-Trading-Lab") != "studio" or length > 80 * 1024**2
+                        or length < 1 or self.headers.get("Origin", server.origin) != server.origin):
+                    raise ValueError("请求无效或附件总大小超过限制")
+                output = journal.update(path, json.loads(self.rfile.read(length)))
+            elif path in STATIC:
+                name, mime = STATIC[path]
+                return self.send_data((ROOT / "studio" / name).read_bytes(), mime + "; charset=utf-8")
+            elif path.startswith(("image/", "thumb/")):
+                kind, uid, name = path.split("/")
+                rel = uid + "/" + name
+                if not any(t.id == uid and rel in t.screenshots for t in journal.store.list_trades()):
+                    raise ValueError("图片未关联")
+                source = journal.store.screenshot_path(uid, rel)
+                if kind == "image":
+                    return self.send_data(source.read_bytes(), "image/png")
+                with Image.open(source) as img:
+                    img.thumbnail((520, 320))
+                    buf = BytesIO()
+                    img.convert("RGB").save(buf, "JPEG", quality=85)
+                    return self.send_data(buf.getvalue(), "image/jpeg")
+            elif path.startswith("diary-image/"):
+                return self.send_data(journal.diary.image_path(path).read_bytes(), "image/png")
+            elif path == "diary" or path.startswith("diary/"):
+                with journal.lock:
+                    output = journal.diary.index() if path == "diary" else journal.diary.read(path[6:])
+            elif path == "snapshot":
+                output = journal.snapshot()
+            elif path == "market":
+                output = journal.market()
+            elif path == "progress":
+                output = journal.progress
+            else:
+                self.send_error(404)
+                return
+            self.send_data(encode(output), "application/json")
+        except (ValueError, ArithmeticError, KeyError, TypeError, OSError, IndexError) as exc:
+            self.send_data(encode({"error": str(exc)}), "application/json", 400)
+
+    do_GET = do_POST = handle_app
+
+
+@contextmanager
+def local_server(data, cache=None):
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        # Keep the native window responsive during a network read. Wait for disk writes on exit.
+        server.daemon_threads = True
+        server.host = f"127.0.0.1:{server.server_port}"
+        server.origin = "http://" + server.host
+        server.prefix = "/" + token_urlsafe(24) + "/"
+        server.journal = Journal(data, cache)
+        worker = Thread(target=server.serve_forever, args=(.1,), daemon=True)
+        worker.start()
+        try:
+            yield server.origin + server.prefix
+        finally:
+            server.journal.closing.set()
+            server.shutdown()
+            with server.journal.lock:
+                pass
+            worker.join()

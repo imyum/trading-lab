@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import date, timezone
+from itertools import product
+from statistics import median
 from decimal import Decimal, localcontext
 
 from .calculations import Result
@@ -21,6 +23,10 @@ class Filters:
     entry: tuple[str, ...] = ()
     reason: tuple[str, ...] = ()
     status: tuple[str, ...] = ()
+    by_close: bool = False
+    tags: tuple[str, ...] = ()
+    query: str = ""
+    untagged: bool = False
 
 
 def filter_rows(rows: list[Row], filters: Filters, tz: timezone) -> list[Row]:
@@ -33,10 +39,18 @@ def filter_rows(rows: list[Row], filters: Filters, tz: timezone) -> list[Row]:
         )
         if any(options and actual not in options for options, actual in pairs):
             continue
+        if filters.untagged and trade.inputs.tags:
+            continue
+        if filters.tags and not set(filters.tags).intersection(trade.inputs.tags):
+            continue
+        if filters.query and not any(filters.query.casefold() in field.casefold()
+                                     for field in (trade.inputs.notes, trade.id, *trade.inputs.tags)):
+            continue
         if filters.start or filters.end:
-            if result.entry_time is None:
+            stamp = result.exit_time if filters.by_close else result.entry_time
+            if stamp is None:
                 continue
-            day = result.entry_time.astimezone(tz).date()
+            day = stamp.astimezone(tz).date()
             if (filters.start and day < filters.start) or (filters.end and day > filters.end):
                 continue
         filtered.append((trade, result))
@@ -92,7 +106,13 @@ def summarize(rows: list[Row]) -> dict:
         win_total, loss_total = sum(wins, ZERO), sum(losses, ZERO)
         avg_win, avg_loss = _ratio(win_total, len(wins)), _ratio(loss_total, len(losses))
         durations = [_seconds(result) for _, result in valid if result.duration is not None]
+        multiples = [r.net_r for _, r in valid]
+        net_r = sum(multiples, ZERO)
+        fee_r = sum((r.fees / r.risk for _, r in valid), ZERO)
+        slip_r = sum((r.slippage / r.risk for _, r in valid), ZERO)
         curve = []
+        running_r = peak_r = max_dd_r = ZERO
+        peak_index = trough_index = dd_start = 0
         cumulative_net = cumulative_gross = peak = max_drawdown = ZERO
         for trade, result in timed:
             cumulative_net += result.net
@@ -100,12 +120,25 @@ def summarize(rows: list[Row]) -> dict:
             peak = max(peak, cumulative_net)
             drawdown = peak - cumulative_net
             max_drawdown = max(max_drawdown, drawdown)
+            running_r += result.net_r
+            if running_r >= peak_r:
+                peak_r, peak_index = running_r, len(curve) + 1
+            dd_r = peak_r - running_r
+            if dd_r > max_dd_r:
+                max_dd_r, dd_start, trough_index = dd_r, peak_index, len(curve) + 1
             curve.append({
+                "net_r": result.net_r, "cumulative_r": running_r, "drawdown_r": dd_r,
                 "id": trade.id, "time": result.exit_time, "symbol": trade.inputs.symbol,
                 "net": result.net, "cumulative_net": cumulative_net,
                 "cumulative_gross": cumulative_gross, "drawdown": drawdown,
             })
         return {
+            "net_r": net_r, "avg_r": _ratio(net_r, len(valid)),
+            "median_r": median(multiples) if valid else None,
+            "best_r": max(multiples, default=None), "worst_r": min(multiples, default=None),
+            "gross_r": net_r + fee_r + slip_r, "fee_r": fee_r, "slip_r": slip_r,
+            "cost_r": fee_r + slip_r, "max_dd_r": max_dd_r if timed else None,
+            "dd_range": (dd_start, trough_index),
             "total": len(rows), "valid": len(valid), "wins": len(wins), "losses": len(losses),
             "flat": len(valid) - len(wins) - len(losses),
             "pending_entry": sum(result.status == PENDING_ENTRY for _, result in rows),
@@ -151,3 +184,54 @@ def classify(rows: list[Row], group: str) -> list[dict]:
                 "net": net, "avg_net": _ratio(net, count), "costs": costs,
             })
         return table
+
+DIMENSIONS = (*GROUPS, "标签", "开仓星期", "开仓小时", "开仓月份", "平仓月份",
+              "持仓时长", "计划盈亏比", "止损幅度", "风险金额", "执行成本", "备注情况")
+WEEK = tuple("周" + day for day in "一二三四五六日")
+
+
+def _band(value, edges, labels):
+    if value is None:
+        return None
+    return labels[sum(value >= edge for edge in edges)]
+
+
+def _keys(trade, r, dimension, tz):
+    data = trade.inputs
+    if dimension == "标签":
+        return tuple(dict.fromkeys(data.tags)) or (None,)
+    start = r.entry_time.astimezone(tz) if r.entry_time else None
+    selectors = {
+        "交易标的": lambda: data.symbol or None,
+        "入场方式": lambda: data.entry_method,
+        "交易方向": lambda: data.direction,
+        "出场原因": lambda: r.exit_reason,
+        "开仓星期": lambda: WEEK[start.weekday()] if start else None,
+        "开仓小时": lambda: start.strftime("%H:00") if start else None,
+        "开仓月份": lambda: start.strftime("%Y-%m") if start else None,
+        "平仓月份": lambda: r.exit_time.astimezone(tz).strftime("%Y-%m") if r.exit_time else None,
+        "持仓时长": lambda: _band(_seconds(r) if r.duration is not None else None,
+                             (900, 1800, 3600, 7200, 14400),
+                             ("<15 分", "15–30 分", "30–60 分", "1–2 小时", "2–4 小时", "≥4 小时")),
+        "计划盈亏比": lambda: _band(r.planned_rr, (1, 2, 3, 4), ("<1", "1–2", "2–3", "3–4", "≥4")),
+        "止损幅度": lambda: _band(r.stop_ratio, (Decimal(".005"), Decimal(".01"), Decimal(".02")),
+                             ("<0.5%", "0.5–1%", "1–2%", "≥2%")),
+        "风险金额": lambda: r.risk,
+        "执行成本": lambda: _band((r.fees + r.slippage) / r.risk,
+                             (Decimal(".05"), Decimal(".1"), Decimal(".2")),
+                             ("<0.05R", "0.05–0.1R", "0.1–0.2R", "≥0.2R")),
+        "备注情况": lambda: "有备注" if data.notes.strip() else "无备注",
+    }
+    return (selectors[dimension](),)
+
+
+def group_rows(rows: list[Row], dimensions: tuple[str, ...], tz: timezone) -> dict[tuple, list[Row]]:
+    """Keep each trade once per distinct key, including overlapping tag groups."""
+    buckets = {}
+    with localcontext() as ctx:
+        ctx.prec = 180
+        for trade, result in rows:
+            if result.counts_as_trade:
+                for key in product(*(_keys(trade, result, dim, tz) for dim in dimensions)):
+                    buckets.setdefault(key, []).append((trade, result))
+    return buckets

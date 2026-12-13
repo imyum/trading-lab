@@ -1,0 +1,687 @@
+"use strict";
+const $=s=>document.querySelector(s), page=$("#page"), panel=$("#panel"), zoom=$("#zoom");
+const esc=s=>String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+const fmt=(v,n=2)=>v==null||Number.isNaN(v)?"—":v===Infinity?"∞":v.toLocaleString("en-US",{minimumFractionDigits:n,maximumFractionDigits:n});
+const sign=v=>(v>0?"+":"")+fmt(v), pct=v=>v==null?"—":fmt(v*100,1)+"%";
+const color=v=>v>0?"pos":v<0?"neg":"";
+const num=(v,s="")=>'<strong class="'+color(v)+'">'+sign(v)+s+'</strong>';
+const money=()=>esc(db.settings.currency);
+const stamp=t=>t?t.slice(0,16).replace("T"," "):"—";
+const uniq=a=>[...new Set(a.filter(Boolean))];
+const icons={
+    home:"M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z",
+    market:"M5 2v5m0 9v6M2 7h6v9H2zM16 2v3m0 10v7M13 5h6v10h-6z",
+    compare:"M3 19V9h4v10z M10 19V3h4v16z M17 19v-6h4v6z",
+    behavior:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2",
+    risk:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6",
+    lab:"M8 3h8m-6 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8",
+    calendar:"M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 14h1m5 0h1m-7 3h1",
+    diary:"M5 3h13a2 2 0 0 1 2 2v16H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3M3 18q0-3 3-3h14M8 8h7M8 11h4",
+    gallery:"M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5M16 8h.2",
+    orders:"M5 3h14v18H5zM9 8h6M9 12h6M9 16h4",
+    filter:"M2 5h20l-8 9v5l-4 2v-7z",plus:"M12 4v16M4 12h16",close:"M5 5l14 14M5 19 19 5",
+    settings:"M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
+    theme:"M20 14a9 9 0 0 1-10-11A9.4 9.4 0 1 0 20 14z",sync:"M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6",
+    arrow:"M5 12h14m-6-6 6 6-6 6",play:"M6 4v16l14-8z"
+};
+const icon=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>';
+let db, all=[], filtered=[], valid=[], matched=[], bars=[], market=new Map(), view="home", filters={}, offset=0;
+let scope="page",seq=0,actions={page:new Map(),panel:new Map(),zoom:new Map()};
+function act(fn){const id=scope+"-"+(++seq);actions[scope].set(id,fn);return 'data-act="'+id+'"';}
+const btn=(s,fn,cls="",i="")=>'<button type="button" class="'+cls+'" '+act(fn)+'>'+(i?icon(i):"")+s+'</button>';
+const segments=(options,value,fn)=>'<div class="segments">'+options.map(v=>btn(v,()=>fn(v),v===value?"active":"")).join("")+'</div>';
+function choiceField(id,items,value,title,free=false,placeholder=""){
+    return '<tl-choice id="'+id+'" data-items="'+esc(JSON.stringify(items))+'" data-value="'+esc(value)+
+        '" data-title="'+esc(title)+'" data-placeholder="'+esc(placeholder)+'" '+(free?"data-free":"")+'></tl-choice>';
+}
+function sel(id,options,value="",blank=null){
+    const items=options.map(v=>[v,v]);
+    if(blank!=null)items.unshift(["",blank]);
+    const title=({pickA:"对照组 A",pickB:"对照组 B",month:"月份"})[id]||"选择";
+    return choiceField(id,items,items.some(([v])=>v===value)?value:items[0]?.[0]||"",title);
+}
+const suggest=(id,options,value,title,placeholder="")=>choiceField(id,uniq(options).map(v=>[v,v]),value,title,true,placeholder);
+const field=(label,input)=>input.startsWith("<tl-")?
+    '<div class="tl-field">'+esc(label)+input.replace('data-title="选择"','data-title="'+esc(label)+'"')+'</div>':
+    '<label>'+label+input+'</label>';
+function dateField(id,label,value="",timed=false){
+    return field(label,'<tl-date id="'+id+'" data-title="'+label+'" data-value="'+esc(value)+'" '+(timed?'data-time':'')+'></tl-date>');
+}
+function dateContext(id,paired,label){
+    const el=$("#"+id);
+    el.context=()=>{
+        const closing=id==="exit_time"||(id!=="entry_time"&&$("#basis")?.value==="平仓");
+        const days=uniq(all.map(x=>closing?x.close:x.day)).sort();
+        return {dates:new Set(days),recent:days.at(-1),today:local(Date.now()).slice(0,10),
+            base:$("#"+paired).value,baseLabel:label};
+    };
+}
+function endAfter(minutes){
+    const start=$("#entry_time");
+    if(!start.checkValidity()||!start.value)return toast("请先填写完整挂单时间");
+    $("#exit_time").value=LabDates.addMinutes(start.value,minutes);
+}
+const inp=(id,v="",type="text",attr="")=>'<input id="'+id+'" type="'+type+'" value="'+esc(v)+'" '+attr+'>';
+const area=(id,v="",rows=3)=>'<textarea rows="'+rows+'" id="'+id+'">'+esc(v)+'</textarea>';
+const val=id=>(panel.open&&panel.querySelector("#"+id)||$("#"+id)).value;
+const row=(a,b)=>'<div class="between">'+a+b+'</div>';
+const card=(title,body,right="")=>'<div class="card">'+(title?row("<h2>"+title+"</h2>",right):"")+body+'</div>';
+const empty=(text="此范围暂无符合条件的交易")=>'<div class="empty">'+text+'</div>';
+const pill=(v,cls="")=>'<span class="pill '+cls+'">'+esc(v)+'</span>';
+const tile=(label,value,detail,fn,extra="")=>'<div class="kpi" '+(fn?act(fn):"")+'><small>'+label+'</small><b>'+value+'</b><small>'+detail+'</small>'+extra+'</div>';
+const kpis=(...a)=>'<div class="kpis">'+a.join("")+'</div>';
+const grid=(cls,...a)=>'<div class="'+cls+'">'+a.join("")+'</div>';
+const line=(a,b,fn)=>'<div class="line between" '+(fn?act(fn):"")+'><span>'+a+'</span><span>'+b+'</span></div>';
+const story=(title,detail,right,fn)=>'<button class="story" '+act(fn)+'>'+row("<strong>"+title+"</strong>",right)+"<p>"+detail+"</p></button>";
+const table=(headers,contents)=>'<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+contents+'</tbody></table></div>';
+const tr=(values,fn)=>'<tr '+(fn?act(fn):"")+'>'+values.map(x=>'<td>'+x+'</td>').join("")+'</tr>';
+function modal(title,content,wide=false){
+    LabPickers.close();stopPlay();scope="panel";actions.panel.clear();
+    panel.className=wide?"wide":"";
+    panel.innerHTML=row("<h2>"+esc(title)+"</h2>",btn("",()=>panel.close(),"flat","close"))+content();
+    scope="page";
+    if(!panel.open)panel.showModal();$("#tip").style.display="none";
+    panel.scrollTop=0;
+}
+const toastEl=$("#toast");
+let toastTimer,playTimer;
+function toast(text){
+    const el=toastEl;(zoom.open?zoom:panel.open?panel:document.body).append(el);
+    el.textContent=text;el.style.display="block";
+    clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.style.display="none";document.body.append(el);},3500);
+}
+async function api(path,body){
+    const res=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json","X-Trading-Lab":"studio"},body:JSON.stringify(body)}:{});
+    const data=await res.json();if(!res.ok)throw Error(data.error||"读取失败");return data;
+}
+document.addEventListener("click",async e=>{
+    const target=e.target.closest("[data-act]");if(!target||target.disabled)return;
+    const id=target.dataset.act,fn=actions[id.split("-")[0]].get(id);
+    if(fn)try{await fn(e);}catch(err){toast(err.message);console.error(err);}
+});
+panel.onclose=()=>{actions.panel.clear();stopPlay();};
+const nav={home:"复盘总览",market:"行情回放",compare:"分组对照",behavior:"交易习惯",risk:"回撤与成本",lab:"规则实验",calendar:"交易日历",gallery:"截图复盘",diary:"心得日记",orders:"订单管理"};
+const views={home,market:marketPage,compare,behavior,risk,lab,calendar,gallery,orders:ledger};
+let unit="净 R", mode="累计收益", sortKey="start",descending=true,month="",day="",reviewMode="全部";
+async function go(key){
+    if(view==="diary"&&(key===view||!await DiaryUI.leave()))return;
+    panel.close();view=key;draw();window.scrollTo(0,0);
+}
+function prepare(){
+    all=db.orders.map(t=>normalize(t,db.reviews));
+
+    const parts=db.settings.time_zone.match(/([+-])(\d+)(?::(\d+))?/);
+    offset=parts?(parts[1]==="-"?-1:1)*(+parts[2]*60+Number(parts[3]||0))*MIN:0;
+    for(const x of all)x.exc=excursion(x,market);
+    simulate(all.filter(x=>x.valid),{},true);
+}
+async function load(refresh=true){
+    db=await api("snapshot");
+    if(refresh){bars=await api("market");market=new Map(bars.map(b=>[b[0],b]));}
+    prepare();draw();
+}
+function draw(){
+    LabPickers.close();stopPlay();scope="page";actions.page.clear();
+    const f=filters;
+    filtered=all.filter(x=>{
+        const date=f.basis==="平仓"?x.close:x.day;
+        return (!f.from||date>=f.from)&&(!f.to||(date&&date<=f.to))&&
+          ["symbol","entry_method","direction","exit_reason","status"].every(k=>!f[k]||x[k]===f[k])&&
+          (!f.tag||x.tags.includes(f.tag))&&(!f.untagged||!x.tags.length)&&
+          (!f.q||[x.id,x.notes,...x.tags,x.review.note,x.review.mistake].join(" ").toLowerCase().includes(f.q.toLowerCase()));
+    });
+    valid=filtered.filter(x=>x.valid);matched=valid.filter(x=>x.exc.match);
+    const days=valid.map(x=>x.day).filter(Boolean).sort();
+    $("aside").innerHTML='<div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#63e1b9"/><path d="M9 25V14m6 6V8m6 21V16m6 4V10" stroke="#11271f" stroke-width="3.5" stroke-linecap="round"/></svg><span>Trading Lab</span></div>'+
+        Object.entries(nav).map(([k,v],i)=>(i===0||i===6?'<div class="navtitle">'+(i?"交易日志":"研究工作台")+'</div>':"")+
+        '<button title="'+v+'" '+act(()=>go(k))+' class="'+(view===k?"active":"")+'">'+icon(k)+'<span>'+v+'</span></button>').join("")+
+        '<footer>'+btn("<span>切换主题</span>",()=>{document.documentElement.classList.toggle("light");draw();},"","theme")+
+        btn("<span>偏好设置</span>",settings,"","settings")+'<small><i class="dot"></i>本地运行　v'+esc(db.version)+'</small></footer>';
+    if(view==="diary"){DiaryUI.show();return;}
+    const active=Object.values(f).some(Boolean);
+    $("header").innerHTML='<div><h1>'+nav[view]+'</h1><small>'+(days.length?days[0]+"　—　"+days.at(-1)+"　 / 　":"")+valid.length+' 笔有效交易　·　'+esc(db.settings.time_zone)+'</small></div>'+
+        grid("row",active?btn("清除筛选",()=>{filters={};draw();},"flat"):"",
+        btn("筛选"+(active?" · "+filtered.length:""),filterPanel,active?"green":"","filter"),btn("新增订单",()=>edit(),"primary","plus"));
+    page.innerHTML='<div class="grid">'+(valid.length||["orders","gallery","market","calendar"].includes(view)?views[view]():empty("暂无有效交易。检查筛选，或从订单管理补录成交信息。"))+'</div>';
+}
+function filterPanel(){
+    const f=filters, keys={symbol:"标的",direction:"方向",entry_method:"入场方式",exit_reason:"出场原因",status:"状态"};
+    modal("筛选整个工作台",()=>grid("form",
+        field("日期依据",sel("basis",["挂单","平仓"],f.basis)),field("搜索备注、复盘、订单 ID",inp("q",f.q)),
+        dateField("from","起始日",f.from),dateField("to","截止日",f.to),
+        grid("row full",...["全部日期","最近交易日","近 7 天","近 30 天"].map((label,i)=>btn(label,()=>{
+            const end=$("#to").context().recent;
+            if(i&&!end)return toast("当前日期依据下暂无记录");
+            $("#from").value=i?LabDates.shift(end,0,1-[0,1,7,30][i]):"";
+            $("#to").value=i?end:"";
+        },"chip")),'<small>以最近一笔记录为截止日</small>'),
+        ...Object.entries(keys).map(([k,l])=>field(l,sel(k,uniq(all.map(x=>x[k])),f[k],"全部"))),
+        field("标签",sel("tag",uniq(all.flatMap(x=>x.tags)),f.tag,"全部")),
+        '<div><label><span>'+inp("untagged","","checkbox",f.untagged?"checked":"")+' 仅无标签</span></label></div>',
+        btn("应用筛选",()=>{
+            if(!$("#from").checkValidity()||!$("#to").checkValidity())return;
+            const next=Object.fromEntries([...Object.keys(keys),"tag","from","to","q"].map(k=>[k,val(k)]));
+            if(next.to&&next.from>next.to)return toast("结束日期早于起始日期");
+            next.untagged=$("#untagged").checked;if(next.untagged)next.tag="";
+            if(val("basis")==="平仓")next.basis="平仓";
+            filters=next;panel.close();draw();
+        },"primary")));
+    dateContext("from","to","同截止日");
+    dateContext("to","from","同起始日");
+}
+
+function spark(values,cls="green"){
+    if(values.length<2)return "";
+    const lo=Math.min(...values),hi=Math.max(...values);
+    return '<svg class="spark '+cls+'" viewBox="0 0 90 36" preserveAspectRatio="none"><polyline points="'+values.map((v,i)=>i*90/(values.length-1)+","+(32-28*(v-lo)/(hi-lo||1))).join(" ")+'" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>';
+}
+function chart(series,opts={}){
+    const width=opts.width||760,height=opts.height||282,left=55,right=width-20,bottom=height-28;
+    if(!series[0].a.length)return empty("缺少平仓时间");
+    const vals=series.flatMap(s=>s.a.map(p=>p.y)),lo=Math.min(0,...vals),hi=Math.max(0,...vals);
+    const y=v=>bottom-(bottom-13)*(v-lo)/(hi-lo||1),n=series[0].a.length;
+    const X=i=>left+(right-left)*i/Math.max(1,n-1);
+    let svg='';
+    for(let i=0;i<=4;i++){
+        const v=lo+(hi-lo)*i/4;
+        svg+='<path class="tick" d="M'+left+' '+y(v)+'H'+right+'"/><text x="46" y="'+(y(v)+4)+'" text-anchor="end">'+fmt(v,1)+'</text>';
+    }
+    svg+='<path stroke="currentColor" opacity=".45" stroke-dasharray="4 5" d="M'+left+' '+y(0)+'H'+right+'"/>';
+    for(const s of series){
+        const id="grad"+(++seq),path=s.a.map((p,i)=>X(i)+","+y(p.y)).join(" ");
+        if(opts.bar){
+            svg+=s.a.map((p,i)=>'<rect x="'+(X(i)-Math.min(6,300/n))+'" width="'+Math.min(12,600/n)+'" y="'+Math.min(y(p.y),y(0))+'" height="'+Math.abs(y(p.y)-y(0))+'" fill="var(--'+(p.y>=0?"green":"red")+')"/>').join("");
+        }else{
+            if(series.length===1)svg+='<defs><linearGradient id="'+id+'" x2="0" y2="1"><stop stop-color="'+s.color+'" stop-opacity=".27"/><stop offset="100%" stop-color="'+s.color+'" stop-opacity=".01"/></linearGradient></defs><polygon points="'+left+','+bottom+' '+path+' '+right+','+bottom+'" fill="url(#'+id+')"/>';
+            svg+='<polyline points="'+path+'" fill="none" stroke="'+s.color+'" stroke-linejoin="round" stroke-width="2.5"/><circle cx="'+X(n-1)+'" cy="'+y(s.a.at(-1).y)+'" r="4" fill="'+s.color+'"/>';
+        }
+    }
+    const step=Math.ceil(n/6);
+    series[0].a.forEach((p,i)=>{
+        if(i%step===0)svg+='<text x="'+X(i)+'" y="'+(bottom+20)+'" text-anchor="middle">'+(p.x?.close.slice(5)||"起点")+'</text>';
+        const text=stamp(p.x?.endText)+"　#"+i+"\n"+series.map(s=>s.name+"  "+sign(s.a[i].y)).join("\n");
+        const w=(right-left)/Math.max(n-1,1);
+        svg+='<rect data-point="'+esc(text)+'" '+(p.x?act(()=>detail(p.x,series[0].a.map(p=>p.x).filter(Boolean))):"")+' x="'+(X(i)-w/2)+'" width="'+w+'" height="'+bottom+'" fill="transparent"/>';
+    });
+    return '<svg class="chart" viewBox="0 0 '+width+' '+height+'">'+svg+'</svg>';
+}
+document.addEventListener("pointermove",e=>{
+    const el=e.target.closest("[data-point]"),tip=$("#tip");
+    if(!el||panel.open){tip.style.display="none";return;}
+    tip.textContent=el.dataset.point;tip.style.display="block";
+    tip.style.top=Math.max(5,e.clientY-tip.offsetHeight-12)+"px";
+    tip.style.left=Math.min(innerWidth-tip.offsetWidth-10,e.clientX+12)+"px";
+});
+function rank(rows,dim){
+    const data=split(rows,dim).sort((a,b)=>b.r-a.r);
+    const max=Math.max(.01,...data.map(g=>Math.abs(g.r)));
+    return data.map(g=>'<div class="line" '+act(()=>list(g.name,g.rows))+'>'+row(esc(g.name)+' <small>'+g.n+' 笔</small>',num(g.r," R"))+
+    '<div class="bar" style="margin-top:8px"><i class="'+color(g.r)+'" style="width:'+Math.abs(g.r)/max*100+'%"></i></div></div>').join("");
+}
+function home(){
+    const s=stats(valid),a=timed(valid),path=curve(valid,unit==="净 R"?"r":"net");
+    const dd=s.episodes[0],loss=dd?a.slice(dd.start,dd.low):[],best=[...valid].sort((x,y)=>y.r-x.r).slice(0,3);
+    const win=valid.filter(x=>x.r>0), losers=valid.filter(x=>x.r<0);
+    const gave=matched.filter(x=>x.exc.gap>=1),reversed=matched.filter(x=>x.exc.mfe>=1&&x.r<=0);
+    let values=path.points.map(p=>({...p,y:mode==="回撤"?-p.dd:p.sum}));
+    if(mode==="逐笔")values=values.slice(1).map(p=>({...p,y:unit==="净 R"?p.x.r:p.x.net}));
+    if(mode==="滚动 20 笔") values=values.slice(20).map((p,i)=>({...p,y:(p.sum-path.points[i].sum)/20}));
+    const tips=story("浮盈后转亏或保本","估算毛浮盈达到 +1R，最终净收益不为正。点开核对离场位置。",pill(reversed.length+" 笔","gold"),()=>list("先浮盈 ≥ 1R 后转亏或保本",reversed))+
+        story("从最优价回吐 ≥ 1R","按持仓区间最有利价估算，包括从未盈利的亏损单。",pill(gave.length+" 笔","gold"),()=>list("回吐 ≥ 1R",gave))+
+        story("剔除净 R 最高的 "+best.length+" 笔","查看少数大盈利对总表现的影响。",num(s.r-total(best,x=>x.r)," R"),()=>list("净 R 最高的订单",best));
+    return kpis(
+        tile("累计净 R",num(s.r," R"),sign(s.net)+" "+money(),()=>list("有效订单",valid),spark(s.points.map(p=>p.sum))),
+        tile("单笔期望",sign(s.avg)+" R","中位数 "+sign(s.mid)+" R",()=>go("compare")),
+        tile("胜率",pct(s.wr),s.w+" 盈　"+s.l+" 亏　"+(s.n-s.w-s.l)+" 平",()=>list("盈利订单",win)),
+        tile("最大回撤",s.dd==null?"—":fmt(s.dd)+" R",loss.length+" 笔从峰值到谷底",()=>list("最大回撤区间",loss),spark(s.points.map(p=>-p.dd),"red"))) +
+        grid("dash",
+        card("收益轨迹",chart([{name:mode+" · "+unit,color:mode==="回撤"?"var(--red)":"var(--green)",a:a.length?values:[]}],{bar:mode==="逐笔"})+
+            row(segments(["累计收益","回撤","逐笔","滚动 20 笔"],mode,v=>{mode=v;draw();}),'<small>按平仓排序 · '+a.length+' 笔 · 点图看订单</small>'),
+            segments(["净 R","金额"],unit,v=>{unit=v;draw();})),
+        card("值得回看的交易",tips,btn("行情回放",()=>go("market"),"flat","arrow")))+
+        grid("trio",
+        card("盈亏结构",grid("stack",
+            '<div class="bar" style="height:13px"><i class="green" style="width:'+s.w/s.n*100+'%"></i><i class="red" style="width:'+s.l/s.n*100+'%"></i></div>',
+            line("平均盈利",num(s.aw," R"),()=>list("盈利订单",win)),line("平均亏损",num(s.al," R"),()=>list("亏损订单",losers)),
+            line("实际盈亏比",fmt(s.payoff)),line("盈利因子 · R",fmt(s.pf)))),
+        card("盈亏来自哪里",rank(valid,"出场原因"),btn("全部分组",()=>go("compare"),"flat","arrow")),
+        card("成本拆分",line("毛收益",num(s.gross," R"))+line("手续费",num(-total(valid,x=>x.fees/x.risk)," R"))+
+            line("滑点",num(-total(valid,x=>x.slippage/x.risk)," R"))+line("净收益",num(s.r," R")),btn("详情",()=>go("risk"),"flat","arrow")))+
+        '<p>每笔 1R 为初始风险金额。行情统计覆盖 '+matched.length+' / '+valid.length+' 笔，按首次触价估算成交，首尾分钟只取成交价。回撤和曲线不含缺失平仓时间的交易。</p>';
+}
+function orderTable(rows,cols,fn){
+    if(!rows.length)return empty();
+    return table(cols.map(c=>c[0]),rows.map(x=>tr(cols.map(c=>c[1](x)),()=>fn?fn(x):detail(x,rows))).join(""));
+}
+const standard=[["挂单时间",x=>stamp(x.openText)],["标的",x=>esc(x.symbol)],["方向",x=>pill(x.direction||"—",x.direction==="做多"?"pos":"neg")],["入场",x=>esc(x.entry_method)],["结果",x=>pill(x.status,color(x.r))],["净 R",x=>num(x.r)],["净收益",x=>num(x.net)],["出场",x=>esc(x.exit_reason||"—")]];
+const excursionCols=[["等候 min",x=>fmt(x.exc.wait,0)],["持仓 min",x=>fmt(x.exc.minutes,0)],["MFE",x=>num(x.exc.mfe)],["MAE",x=>num(x.exc.mae==null?null:-x.exc.mae)],["回吐 R",x=>fmt(x.exc.gap)],["离场位置",x=>pct(x.exc.position)],["行情",x=>pill(x.exc.match||x.exc.reason,x.exc.match?"":"gold")]];
+function list(title,rows){
+    modal(title+" · "+rows.length+" 笔",()=>orderTable(rows,[...standard,...excursionCols]),true);
+}
+function marketPage(){
+    const missing=valid.filter(x=>!x.exc.match),waited=matched.filter(x=>x.exc.wait>0),near=matched.filter(x=>x.exc.best-x.grossR<1e-8);
+    const samples={"全部有效":[...valid].sort((a,b)=>a.start-b.start),"有行情":matched,"待核对":missing,"前一分钟":matched.filter(x=>x.exc.match==="前一分钟"),"接近极值":matched.filter(x=>x.exc.position>=.9),"回吐最多":[...matched].sort((a,b)=>b.exc.gap-a.exc.gap),"撤单触价":filtered.filter(x=>x.entry_status&&x.exc.fill!=null)};
+    const rows=samples[marketMode];
+    return card("BTC-USDT-SWAP　"+pill("OKX 永续","pos"),'<p>本地缓存 '+bars.length.toLocaleString()+' 根已完成的 1m K 线。首个包含入场价的分钟视为估算成交。平仓优先匹配记录分钟，整分记录也检查前一分钟。点击每一行打开四周期回放。</p>',
+            btn(syncing?"同步中…":"同步 OKX 行情",syncMarket,"","sync"))+
+        kpis(tile("可分析 / 全部",matched.length+" / "+valid.length,missing.length+" 笔未纳入行情统计",()=>list("待核对",missing)),
+        tile("平均最大有利波动",fmt(mean(matched,x=>x.exc.mfe))+" R","MFE · 保守下限",()=>list("有利波动",matched)),
+        tile("平均最大不利波动",fmt(mean(matched,x=>x.exc.mae))+" R","MAE · 幅度下限",()=>list("不利波动",matched)),
+        tile("离场价触及区间最优价",near.length+" 笔","含首尾分钟 · 保守范围内 "+matched.filter(x=>x.exc.gap<1e-8).length+" 笔",()=>list("区间极值离场",near)))+
+        card("离场质量",orderTable(rows,[...standard.slice(0,3),standard[5],...excursionCols])+
+        '<p>接近极值指离场位置 ≥ 90%。等候超过零分钟 '+waited.length+' 笔。MFE、MAE 和回吐不含成本，按完整中间分钟和两端成交价估算。离场位置 =（毛 R + MAE）÷（MFE + MAE），100% 表示保守范围内最优，无法证明真实逐笔极值。撤单触价不代表成交。</p>',
+        segments(Object.keys(samples),marketMode,v=>{marketMode=v;draw();})) + excursionReport();
+}
+let syncing=false,marketMode="全部有效";
+async function syncMarket(){
+    if(syncing)return;syncing=true;draw();
+    const timer=setInterval(async()=>{const p=await api("progress");if(p)toast("正在同步行情 "+p);},2500);
+    try{bars=await api("sync");toast("同步完成 · "+bars.length+" 根分钟线");}
+    finally{clearInterval(timer);syncing=false;await load();}
+}
+
+let tf="四图",replay=null,span=85;
+const periods={"1m":1,"5m":5,"15m":15,"1h":60};
+function local(t){return t==null?"—":new Date(t+offset).toISOString().slice(0,16).replace("T"," ");}
+function stopPlay(){
+    clearInterval(playTimer);playTimer=null;
+    const b=$("#play");if(b)b.innerHTML=icon("play")+"播放";
+}
+function candleSvg(x,step,until,small){
+    const W=small?600:1170,H=small?218:395, left=10,right=W-80,bottom=H-26,top=18;
+    const visible=bars.filter(b=>b[0]<=until&&b[0]>=until-step*(span+1)*MIN);
+    const data=aggregate(visible,step).slice(-span);
+    if(!data.length)return empty("此时段暂无本地行情");
+    const levels=[["入",x.entry_price,"blue"],["损",x.stop_loss,"red"],["盈",x.take_profit,"green"],
+        ["出",until>=(x.exc.exit??floorMin(x.end))?x.exit_price:"","gold"]].filter(v=>+v[1]>0);
+    const prices=levels.map(l=>+l[1]),low=Math.min(...prices,...data.map(b=>b[3])),high=Math.max(...prices,...data.map(b=>b[2]));
+    const pad=(high-low)*.05||1, y=v=>top+(high+pad-v)/(high-low+2*pad)*(bottom-top);
+    const w=(right-left)/data.length,X=i=>left+(i+.5)*w;
+    let svg="";
+    for(let i=0;i<5;i++){
+        const v=low+(high-low)*i/4;
+        svg+='<path class="tick" d="M10 '+y(v)+'H'+right+'"/><text x="'+(right+7)+'" y="'+(y(v)+4)+'">'+fmt(v,1)+'</text>';
+    }
+    const labelYs=[];
+    for(const [label,price,c] of levels.sort((a,b)=>b[1]-a[1])){
+        const py=y(price);
+        const ty=Math.max(py,(labelYs.at(-1)??-20)+16);
+        labelYs.push(ty);
+        svg+='<path stroke="var(--'+c+')" opacity=".8" stroke-dasharray="5 4" d="M10 '+py+'H'+right+'"/>'+
+            '<rect x="'+(right-3)+'" y="'+(ty-8)+'" width="82" height="16" rx="3" fill="var(--card)"/><text x="'+(right+1)+'" y="'+(ty+4)+'" style="fill:var(--'+c+')">'+label+' '+fmt(+price,1)+'</text>';
+    }
+    const markers=[[floorMin(x.start),"挂","muted"],[x.exc.fill,x.entry_status?"触":"入","blue"],[x.exc.exit??floorMin(x.end),"出","gold"]];
+    data.forEach(([t,o,h,l,c],i)=>{
+        const cx=X(i),color=c>=o?"var(--green)":"var(--red)";
+        svg+='<path stroke="'+color+'" d="M'+cx+' '+y(l)+'V'+y(h)+'"/><rect x="'+(cx-w*.35)+'" y="'+y(Math.max(o,c))+'" width="'+Math.max(.8,w*.7)+'" height="'+Math.max(1,Math.abs(y(o)-y(c)))+'" fill="'+color+'"/>';
+        if(i%Math.ceil(data.length/(small?5:9))===0)svg+='<text x="'+cx+'" y="'+(H-6)+'" text-anchor="'+(i?"middle":"start")+'">'+local(t).slice(5)+'</text>';
+        if(until>=x.end && x.exc.match){
+            for(const [time,price,c] of [[x.exc.peakTime,x.exc.bestPrice,"green"],[x.exc.troughTime,x.exc.worstPrice,"red"]]){
+                if(time>=t&&time<t+step*MIN)svg+='<circle cx="'+cx+'" cy="'+y(price)+'" r="4.5" fill="var(--bg)" stroke="var(--'+c+')" stroke-width="2"/>';
+            }
+        }
+        markers.forEach(([when,label,cls],j)=>{
+            if(when!=null&&when<=until&&when>=t&&when<t+step*MIN){
+                const cy=j===1?bottom-7:j===2?26:8;
+                svg+='<path stroke="var(--'+cls+')" stroke-dasharray="2 3" d="M'+cx+' '+top+'V'+bottom+'"/><circle cx="'+cx+'" cy="'+cy+'" r="8" fill="var(--'+cls+')"/><text x="'+cx+'" y="'+(cy+4)+'" text-anchor="middle" style="fill:var(--bg)">'+label+'</text>';
+            }
+        });
+        svg+='<rect data-bar="'+local(t)+'　开 '+o+'　高 '+h+'　低 '+l+'　收 '+c+'" data-time="'+t+'" x="'+(cx-w/2)+'" width="'+w+'" height="'+bottom+'" fill="transparent"/>';
+    });
+    return '<svg class="chart" viewBox="0 0 '+W+' '+H+'">'+svg+'</svg>';
+}
+function paintReplay(){
+    if(!replay||!$("#candles"))return;
+    const {x,until}=replay;
+    const current=market.get(until);
+    const active=x.valid&&x.exc.fill!=null&&until>=x.exc.fill&&until<(x.exc.exit??floorMin(x.end));
+    const floating=active&&current?(current[4]-x.entry_price)*(x.direction==="做多"?1:-1)/x.price_risk:null;
+    $("#running").innerHTML=floating!=null?"估算浮动 "+num(floating," R"):until<floorMin(x.end)?"等待 / 未确认":"回看";
+    panel.classList.toggle("playing",until<floorMin(x.end));
+    $("#cursor").textContent=local(until);$("#scrub").value=until;
+    const many=tf==="四图";
+    $("#candles").className=many?"duo":"stack";
+    $("#candles").innerHTML=(many?Object.keys(periods):[tf]).map(name=>
+        '<div class="card" data-period="'+periods[name]+'">'+row('<strong>'+name+'</strong>','<small class="ohlc">悬停查看开高低收</small>')+
+        candleSvg(x,periods[name],until,many)+'</div>').join("");
+    $("#candles").onpointermove=e=>{
+        const hit=e.target.closest("[data-bar]");if(!hit)return;
+        for(const box of $("#candles").children){
+            const interval=+box.dataset.period*MIN;
+            const el=box.querySelector('[data-time="'+Math.floor(+hit.dataset.time/interval)*interval+'"]');
+            box.querySelectorAll("[data-bar].lit").forEach(r=>r.classList.remove("lit"));
+            if(el)el.classList.add("lit");
+            box.querySelector(".ohlc").textContent=el?.dataset.bar||"该分钟在可视区外";
+        }
+    };
+}
+function seek(t){
+    if(!replay)return;
+    replay.until=Math.max(replay.min,Math.min(replay.max,t));paintReplay();
+    if(replay.until===replay.max)stopPlay();
+}
+function detail(x,rows=valid){
+    stopPlay();replay=null;
+    const i=rows.findIndex(r=>r.id===x.id),e=x.exc;
+    const has=x.start!=null&&x.end!=null&&x.end>=x.start&&["BTCUSDT.P","BTC-USDT-SWAP"].includes(x.symbol.toUpperCase())&&market.has(floorMin(x.start))&&x.end-x.start<=7*86400000;
+    if(has)replay={x,min:floorMin(x.start),max:Math.min(floorMin(x.end)+60*MIN,bars.at(-1)[0]),until:Math.min(floorMin(x.end),bars.at(-1)[0])};
+    modal((x.symbol||"未填标的")+"　"+x.direction+" · "+x.entry_method+"　 "+x.id.slice(0,8),()=>{
+        const tool=has?grid("stack",row(
+            grid("row",...["1m","5m","15m","1h","四图"].map(k=>btn(k,ev=>{
+                tf=k;ev.target.parentElement.querySelectorAll("button").forEach(b=>b.classList.toggle("active",b===ev.target));paintReplay();
+            },"chip "+(tf===k?"active":"")))),grid("row",btn("−",()=>{span=Math.min(400,span+25);paintReplay();}),
+                btn("+",()=>{span=Math.max(25,span-25);paintReplay();}),'<small>时间轴 · '+esc(db.settings.time_zone)+'</small>')),
+
+            '<div class="controls">'+btn("挂单",()=>seek(replay.min))+btn("−1m",()=>seek(replay.until-MIN))+
+            btn("播放",()=>{
+                if(playTimer){stopPlay();return;}
+                if(replay.until>=floorMin(x.end))seek(replay.min);
+                $("#play").textContent="暂停";playTimer=setInterval(()=>{seek(replay.until+MIN);if(replay.until===floorMin(x.end))stopPlay();},+val("speed"));
+            },"primary","play").replace("<button",'<button id="play"')+
+            btn("+1m",()=>seek(replay.until+MIN))+inp("scrub",replay.until,"range",'min="'+replay.min+'" max="'+replay.max+'" step="60000"')+
+            '<span id="running"></span><strong id="cursor"></strong>'+choiceField("speed",[["750","1×"],["250","3×"],["90","8×"]],"750","播放速度")+
+            btn("离场",()=>seek(floorMin(x.end)))+btn("+30m",()=>seek(floorMin(x.end)+30*MIN))+'</div>',
+            '<div id="candles"></div>',
+            '<p>估算浮动未扣成本。挂 = 记录的挂单时间，入 = 分钟线首次触价，出 = '+esc(e.match||"记录时间")+'。绿圈 / 红圈标记保守估算的最有利 / 最不利价格。虚线标记计划价及离场价。1h 按 UTC 整点聚合，Shift + 滚轮调整可视根数。每步显示该分钟收盘后的行情。</p>'):"";
+        return grid("stack",row(grid("row",btn("‹ 上一笔",()=>detail(rows[(i-1+rows.length)%rows.length],rows)),(i+1)+" / "+rows.length,btn("下一笔 ›",()=>detail(rows[(i+1)%rows.length],rows)),
+                '<span class="outcome">'+pill(x.status,color(x.r))+" "+num(x.r," R")+'</span>',...x.tags.map(t=>pill(t))),
+            grid("row",btn("编辑",()=>edit(x)),btn("删除",()=>removeOrder(x),"flat red"))),
+            row('<small>挂单 '+stamp(x.openText)+'　 ·　估算触价 '+local(e.fill)+'　 ·　平仓 / 撤单 '+stamp(x.endText)+'</small>',
+                pill(e.match?"平仓匹配 · "+e.match:e.reason,e.match?"pos":"gold")),
+            tool,
+            '<div class="outcome grid">'+(e.match?kpis(tile("MFE · 最大有利波动",fmt(e.mfe)+" R","区间上限 "+fmt(e.best)+" R · "+local(e.peakTime).slice(11)+" @ "+fmt(e.bestPrice,1)),
+                tile("MAE · 最大不利波动",fmt(e.mae)+" R","区间上限 "+fmt(e.worst)+" R · "+local(e.troughTime).slice(11)+" @ "+fmt(e.worstPrice,1)),
+                tile("离场位置",pct(e.position),"从最优价回吐 "+fmt(e.gap)+"–"+fmt(e.best-x.grossR)+" R"),
+                tile("离场后 30 分钟",sign(e.after)+" R","基于原方向 · 相对出场价")):""),
+            grid("duo",card("订单与成交",
+                line("入场 / 离场",esc(x.entry_price||"—")+" / "+esc(x.exit_price||"—"))+
+                line("止损 / 止盈",esc(x.stop_loss||"—")+" / "+esc(x.take_profit||"—"))+
+                line("风险金额 / 数量",fmt(x.risk)+" / "+fmt(x.quantity,6))+
+                line("计划盈亏比 / 止损幅度",fmt(x.planned_rr)+" / "+pct(x.stop_ratio))+
+                line("毛收益 / 净收益",num(x.gross)+" / "+num(x.net))+
+                line("手续费 / 滑点",fmt(x.fees,4)+" / "+fmt(x.slippage,4))+
+                line("等待 / 估算持仓",fmt(e.wait,0)+" / "+fmt(e.minutes,0)+" 分")+
+                '<details><summary>费率快照与成交明细</summary>'+Object.entries(x.rates).map(([k,v])=>line(k,esc(v))).join("")+
+                line("入场 / 出场类型",esc(x.entry_type)+" / "+esc(x.exit_type))+line("名义价值",fmt(x.entry_value)+" / "+fmt(x.exit_value))+
+                line("开仓 / 平仓手续费",fmt(x.entry_fee,4)+" / "+fmt(x.exit_fee,4))+line("开仓 / 平仓滑点",fmt(x.entry_slippage,4)+" / "+fmt(x.exit_slippage,4))+'</details>'+
+                '<p class="note">'+esc(x.notes||"暂无订单备注")+'</p><p class="red">'+esc(x.errors.join(" "))+'</p>'),
+                card("复盘记录",journalForm(x.id))),
+            x.screenshots.length?card("原始截图",grid("gallery",...x.screenshots.map((src,j)=>'<div class="shot" '+act(()=>photo(x,j))+'><img alt="截图无法读取" src="thumb/'+esc(src)+'"></div>'))):"","</div>");
+    },true);
+    if(has){
+        paintReplay();$("#scrub").oninput=()=>{stopPlay();seek(+val("scrub"));};
+        $("#candles").onwheel=ev=>{if(ev.ctrlKey||ev.shiftKey){ev.preventDefault();span=Math.min(400,Math.max(25,span+Math.sign(ev.deltaY)*10));paintReplay();}};
+    }
+}
+function photo(x,j){
+    scope="zoom";actions.zoom.clear();
+    const src=x.screenshots[j];
+    zoom.innerHTML=row(grid("row",btn("上一张",()=>photo(x,(j+x.screenshots.length-1)%x.screenshots.length)),(j+1)+" / "+x.screenshots.length,
+        btn("下一张",()=>photo(x,(j+1)%x.screenshots.length)),btn("原始尺寸",()=>resize(1)),btn("适应窗口",()=>photo(x,j))),
+        btn("",()=>zoom.close(),"flat","close"))+'<div id="photo"><img draggable="false" alt="截图不存在" src="image/'+esc(src)+'"></div>';
+    scope="page";if(!zoom.open)zoom.showModal();
+    const box=$("#photo"),img=box.firstChild;
+    function resize(z){img.style.cssText="max-width:none;max-height:none;width:"+img.naturalWidth*Math.min(6,Math.max(.1,z))+"px";}
+    box.onwheel=e=>{e.preventDefault();resize(img.clientWidth/img.naturalWidth*(e.deltaY<0?1.18:.85));};
+    box.onpointerdown=e=>box.setPointerCapture(e.pointerId);
+    box.onpointermove=e=>{if(e.buttons){box.scrollBy(-e.movementX,-e.movementY);}};
+}
+
+let first="入场方式",second="交易方向",minimum=1,rankBy="avg",baseA="",baseB="",hourStep=4;
+function compare(){
+    const dimensionsList=Object.keys(dimensions);
+    const buckets=split(valid,first,second).filter(g=>g.n>=minimum).sort((a,b)=>b[rankBy]-a[rankBy]);
+    const metrics={"平均 R":"avg","累计 R":"r","胜率":"wr","笔数":"n","最大回撤":"dd","成本 R":"cost"};
+    const options=buckets.map(x=>x.name),a=buckets.find(b=>b.name===baseA)||buckets[0],b=buckets.find(b=>b.name===baseB)||buckets.at(-1);
+    const panel=card("分组条件",grid("quad",field("主维度",sel("first",dimensionsList,first)),field("交叉维度",sel("second",dimensionsList.filter(v=>v!==first),second,"不拆分")),
+        field("最少样本",inp("min",minimum,"number",'min="1"')),field("降序排列",sel("rank",Object.keys(metrics),Object.keys(metrics).find(k=>metrics[k]===rankBy)))),
+        btn("更新对照",()=>{first=val("first");second=val("second")===first?"":val("second");minimum=Math.max(1,+val("min"));rankBy=metrics[val("rank")];baseA=baseB="";draw();},"primary"));
+    if(!a)return panel+empty("没有达到最少样本数的分组");
+    const duel=[["样本","n"],["单笔期望 R","avg"],["胜率","wr"],["净 R 中位数","mid"],["最大回撤 R","dd"],["盈利因子","pf"]];
+    function side(g,id){
+        return grid("stack",row(sel(id,options,g.name),btn(g.n+" 笔明细",()=>list(g.name,g.rows),"flat","arrow")),
+            '<div class="big">'+num(g.r," R")+'</div>',...duel.map(([label,key])=>line(label,key==="wr"?pct(g[key]):fmt(g[key],key==="n"?0:2))));
+    }
+    return panel+card("两组对照",grid("duo",side(a,"pickA"),side(b,"pickB")),btn("切换样本",()=>{baseA=val("pickA");baseB=val("pickB");draw();}))+
+        card("所有分组",table(["分组","笔数","平均 R","累计 R","胜率","盈利因子","均盈 R","均亏 R","回撤 R","平均成本 R","净收益","平均 MFE","平均 MAE"],
+            buckets.map(g=>tr([esc(g.name)+(g.n<5?" ◇":""),g.n,num(g.avg),num(g.r),pct(g.wr),fmt(g.pf),fmt(g.aw),fmt(g.al),fmt(g.dd),fmt(g.cost/g.n),num(g.net),
+                ...["mfe","mae"].map(k=>fmt(mean(g.rows.filter(x=>x.exc.match),x=>x.exc[k])))],()=>list(g.name,g.rows))).join(""))+
+            '<p>◇ 少于 5 笔。多标签按组分别计数，分组可重叠。区间含下限、不含上限。估算持仓从首次触价算至匹配的平仓分钟。MFE / MAE 只使用匹配订单。</p>');
+}
+function behavior(){
+    const rows=valid.filter(x=>x.day),hours=Array.from({length:24/hourStep},(_,i)=>i*hourStep);
+    const boxes=[...weekdays.slice(1),weekdays[0]].map(day=>hours.map(h=>rows.filter(x=>x.weekday===day&&x.hour>=h&&x.hour<h+hourStep)));
+    const max=Math.max(.01,...boxes.flat().map(a=>Math.abs(mean(a,x=>x.r))));
+    const heat='<div class="heat" style="grid-template-columns:44px repeat('+hours.length+',1fr)"><small></small>'+hours.map(h=>'<small>'+h+'时</small>').join("")+
+        boxes.map((line,i)=>'<small>'+weekdays[(i+1)%7]+'</small>'+line.map(a=>{
+            if(!a.length)return '<div style="background:var(--inner)">·</div>';
+            const v=mean(a,x=>x.r);
+            return '<div '+act(()=>list("该时段订单",a))+' style="background:color-mix(in srgb,var(--'+(v>=0?"green":"red")+') '+(10+Math.abs(v)/max*40)+'%,var(--card))">'+sign(v)+'<small>'+a.length+' 笔</small></div>';
+        }).join("")).join("")+'</div>';
+    const wait=valid.filter(x=>x.exc.wait!=null);
+    const loss=valid.filter(x=>x.precedingLosses>=2);
+    const prior=valid.filter(x=>x.prior==="亏损"&&x.gap<=15);
+    const panel=title=>card(title,rank(valid,title),pill("累计 R"));
+    return kpis(tile("连亏 ≥ 2 笔后挂单",sign(mean(loss,x=>x.r))+" R",loss.length+" 笔 · 平均净 R",()=>list("连亏后挂单",loss)),
+        tile("亏损后 15 分钟内",sign(mean(prior,x=>x.r))+" R",prior.length+" 笔 · 平均净 R",()=>list("亏损后快速再挂单",prior)),
+        tile("等待触价中位数",fmt(median(wait.map(x=>x.exc.wait)),1)+" 分","首次触价估算",()=>list("等候成交",wait)),
+        tile("估算持仓中位数",fmt(median(matched.map(x=>x.exc.minutes)),1)+" 分",matched.length+" 笔行情匹配",()=>list("持仓时间",matched)))+
+        card("挂单时段 · 单笔期望 R",heat+'<p>每格下方为样本数，点击查看订单。按原始挂单时区转换至当前设置。</p>',segments([2,4,6],hourStep,v=>{hourStep=v;draw();}))+
+        grid("trio",panel("前笔结果"),panel("当日第几笔"),panel("距前次平仓"))+
+        '<p>行为统计参照全库有效订单，仅使用挂单前已经平仓的结果。统计关系不表示因果，等待和持仓按行情估算。</p>';
+}
+function risk(){
+    const a=timed(valid),s=stats(valid),points=s.points.slice(1);
+    let win=0,loss=0,maxWin=0,maxLoss=0;
+    a.forEach(x=>{win=x.r>0?win+1:0;loss=x.r<0?loss+1:0;maxWin=Math.max(maxWin,win);maxLoss=Math.max(maxLoss,loss);});
+    const flips=valid.filter(x=>x.gross>0&&x.net<=0);
+    const dist=groups(valid,x=>bin(x.r,[-1,0,1,2,3],["< −1","−1 至 0","0 至 1","1 至 2","2 至 3","≥ 3"]));
+    const costs=[...valid].sort((a,b)=>b.cost-a.cost);
+    return kpis(tile("当前回撤",fmt(points.at(-1)?.dd)+" R","相对累计净 R 高点"),tile("最长连盈 / 连亏",maxWin+" / "+maxLoss,"保本中断连续记录"),
+        tile("总成本",fmt(s.cost)+" R",fmt(total(valid,x=>x.fees+x.slippage))+" "+money(),()=>list("按成本 R 降序",costs)),
+        tile("毛盈转平或亏损",flips.length+" 笔","点击核对成交",()=>list("毛盈转平或亏损",flips)))+
+        grid("dash",card("回撤轨迹",chart([{name:"回撤 R",color:"var(--red)",a:points.map(p=>({x:p.x,y:-p.dd}))}])),
+        card("逐笔净 R 分布",[...dist].sort((a,b)=>a[1][0].r-b[1][0].r).map(([k,b])=>line(k+' R　<small>'+b.length+' 笔</small>',num(total(b,x=>x.r)," R"),()=>list(k,b))).join("")))+
+        card("从峰值到修复",table(["起点","谷底","回撤 R","下行笔数","恢复时间","谷底至修复"],
+            s.episodes.map(d=>tr([d.start?stamp(a[d.start-1].endText):"起始",stamp(a[d.low-1].endText),num(-d.depth),d.low-d.start,
+                d.recovered?stamp(a[d.recovered-1].endText):"未修复",d.recovered?(d.recovered-d.low)+" 笔":"—"],()=>list("回撤至修复",a.slice(d.start,d.recovered)))).join("")))+
+        grid("duo",card("止损幅度 · 累计净 R",rank(valid,"止损幅度")),card("成本区间 · 累计净 R",rank(valid,"成本 R")));
+}
+let rules={cap:0,loss:0,streak:0,pause:60,minPlan:0,cost:1,method:""};
+function lab(){
+    const {ordered,kept,skipped}=simulate(valid,rules),before=stats(ordered),after=stats(kept);
+    const map=new Map(kept.map(x=>[x.id,x]));
+    const path=a=>curve(timed(ordered).map(x=>({...x,test:a?map.get(x.id)?.r??0:x.r})),"test").points.map(p=>({x:p.x,y:p.sum}));
+    const params=[["cap","每日挂单上限"],["loss","当日已实现亏损 R"],["streak","连亏多少笔暂停"],["pause","暂停分钟数"],["minPlan","最低计划盈亏比"],["cost","原成本倍数"]];
+    return card("如果当时换一套规则",grid("quad",...params.map(([k,label])=>field(label,inp(k,rules[k],"number",'min="0" step="any"'))),
+        field("仅保留",sel("method",["回调挂单","趋势追单"],rules.method,"所有入场方式")),btn("重新计算",()=>{
+            for(const [k] of params)if(val(k)===""||+val(k)<0||(["cap","streak"].includes(k)&&!Number.isInteger(+val(k))))return toast("请填写非负数，笔数需为整数");
+            rules=Object.fromEntries(params.map(([k])=>[k,+val(k)]));rules.method=val("method");draw();
+        },"primary","lab"))+
+        '<p>上限、亏损、连亏及最低盈亏比填 0 表示不限制。成本 1 为原值，0 为不计成本。仅在当前筛选内按挂单顺序重算，使用挂单前已平仓的保留单。每日上限仅统计有效交易。缺时间排除 '+(valid.length-ordered.length)+' 笔。</p>',
+        btn("恢复原始",()=>{rules={cap:0,loss:0,streak:0,pause:60,minPlan:0,cost:1,method:""};draw();},"flat"))+
+        kpis(tile("保留交易",kept.length+" 笔","原始 "+ordered.length+" 笔",()=>list("保留的原始订单",ordered.filter(x=>map.has(x.id)))),
+        tile("模拟净 R",num(after.r),"原始 "+sign(before.r)),tile("差额",num(after.r-before.r," R"),"胜率 "+pct(before.wr)+" → "+pct(after.wr)),
+        tile("模拟最大回撤",fmt(after.dd)+" R","原始 "+fmt(before.dd)+" R"))+
+        card("同一平仓序列对照",chart([{name:"原始",color:"var(--muted)",a:path(false)},{name:"模拟",color:"var(--green)",a:path(true)}],{width:1080})+
+        '<p>被排除订单在模拟曲线记为 0。点击曲线核对原单。结果只描述这批历史样本，未重建替代成交、资金限制或市场冲击。</p>',grid("row",pill("原始"),pill("模拟","pos")))+
+        card("哪些订单被排除了",skipped.length?orderTable(skipped,[...standard,["排除原因",x=>x.why]]):empty("没有排除订单"));
+}
+
+function journalForm(key){
+    const item=db.reviews[key]||{};
+    return grid("stack",grid("form",field("执行评级",sel("grade",["A · 按计划","B · 有偏差","C · 未执行"],item.grade,"未评")),
+        field("失误类型",suggest("mistake",["过早离场","追价","忽视止损","重复交易","偏离计划",
+            ...Object.values(db.reviews).map(v=>v.mistake)],item.mistake,"失误类型","例如 过早离场"))),
+        field("复盘笔记",area("note",item.note)),field("下次如何执行",area("next",item.next,2)),
+        btn("保存复盘",async()=>{
+            const saved=await api("journal",{key,original:db.reviews[key],note:val("note"),next:val("next"),grade:val("grade"),mistake:val("mistake")});
+            db.reviews[key]=saved;prepare();draw();toast("已保存复盘 · 原订单未改动");
+        },"primary"));
+}
+function calendar(){
+    const days=groups(timed(valid),x=>x.close),months=uniq([...days.keys()].map(d=>d.slice(0,7))).sort();
+    if(!months.length)return empty("没有带平仓时间的有效交易");
+    if(!months.includes(month))month=months.at(-1);
+    const md=[...days.keys()].filter(k=>k.startsWith(month));
+    if(!day.startsWith(month))day=md.at(-1);
+    const [yr,mo]=month.split("-").map(Number),len=new Date(yr,mo,0).getDate();
+    const head=[...weekdays.slice(1),weekdays[0]].map(d=>'<small>'+d+'</small>').join("");
+    let html=head+'<div></div>'.repeat((new Date(yr,mo-1,1).getDay()+6)%7);
+    for(let i=1;i<=len;i++){
+        const k=month+"-"+String(i).padStart(2,"0"),a=days.get(k),s=stats(a||[]);
+        html+='<article class="'+(day===k?"chosen":"")+'" '+act(()=>{day=k;draw();})+' style="background:color-mix(in srgb,var(--'+(s.r>=0?"green":"red")+') '+Math.min(32,Math.abs(s.r)*4)+'%,var(--inner))"><small>'+i+(db.reviews["day-"+k]?" ●":"")+'</small>'+
+            (a?num(s.r,"R")+'<small>'+a.length+' 笔 · '+sign(s.net)+'</small>':"")+'</article>';
+    }
+    const s=stats(md.flatMap(k=>days.get(k)));
+    return grid("dash",card(month+"　"+num(s.r," R")+'　<small>'+sign(s.net)+" "+money()+" · "+s.n+" 笔</small>",'<div class="calendar">'+html+'</div><p>按平仓日汇总 · ● 已写复盘。日记不受筛选影响。</p>',grid("row",sel("month",months,month),btn("查看",()=>{month=val("month");draw();}))),
+        card(day+" · 日记",journalForm("day-"+day)))+card("当天平仓",orderTable(days.get(day)||[],standard));
+}
+function gallery(){
+    const options={"全部":filtered,"待复盘":filtered.filter(x=>!db.reviews[x.id]),"有失误":filtered.filter(x=>x.review.mistake),
+        "未成交":filtered.filter(x=>x.entry_status),"亏损":filtered.filter(x=>x.r<0),"盈利":filtered.filter(x=>x.r>0)};
+    const rows=options[reviewMode].slice().sort((a,b)=>b.start-a.start);
+    return row('<h2>'+rows.length+' 笔 · 点图打开逐笔回放</h2>',segments(Object.keys(options),reviewMode,v=>{reviewMode=v;draw();}))+
+        grid("gallery",...rows.map(x=>'<div class="shot" '+act(()=>detail(x,rows))+'>'+
+            (x.screenshots.length?'<img loading="lazy" src="thumb/'+esc(x.screenshots[0])+'" alt="截图不可用">':empty("无截图"))+
+            '<article>'+row('<strong>'+esc(x.symbol)+" · "+esc(x.direction)+'</strong>',x.valid?num(x.r," R"):pill(x.status))+
+            '<small>'+stamp(x.openText)+" · "+esc(x.entry_method)+" · "+x.screenshots.length+' 张</small><p>'+esc(x.review.note||x.notes||"尚未填写笔记")+'</p>'+
+            pill(x.review.grade||"未评")+pill(x.review.mistake||x.exit_reason||"—")+'</article></div>'));
+}
+const columns={start:"挂单时间",end:"平仓时间",symbol:"标的",direction:"方向",status:"状态",r:"净 R",net:"净收益",risk:"风险金额",quantity:"持仓量",planned_rr:"计划盈亏比",entry_method:"入场方式",exit_reason:"出场原因",minutes:"挂单至平仓 min",entry_price:"入场价",exit_price:"平仓价",stop_loss:"初始止损",take_profit:"初始止盈",tags:"标签",notes:"备注",id:"订单 ID"};
+let shown=Object.keys(columns);
+function ledger(){
+    const a=filtered.slice().sort((a,b)=>{
+        let v=a[sortKey],u=b[sortKey];
+        if(v==null||u==null)return (v==null)-(u==null);
+        const cmp=typeof v==="number"||sortKey.endsWith("price")||["stop_loss","take_profit"].includes(sortKey)?v-u:String(v).localeCompare(String(u));
+        return descending?-cmp:cmp;
+    });
+    const s=stats(valid);
+    return kpis(tile("订单数",a.length,"挂单未成交 "+a.filter(x=>x.entry_status).length),tile("有效交易",s.n,"胜率 "+pct(s.wr)),
+        tile("累计净 R",num(s.r),"单笔期望 "+sign(s.avg)),tile("累计净收益",num(s.net),money()))+
+        card("全部订单",a.length?'<div class="scroll"><table><thead><tr>'+shown.map(k=>'<th '+act(()=>{descending=k===sortKey?!descending:true;sortKey=k;draw();})+'>'+columns[k]+(k===sortKey?descending?" ↓":" ↑":"")+'</th>').join("")+'</tr></thead><tbody>'+
+            a.map(x=>'<tr '+act(()=>detail(x,a))+'>'+shown.map(k=>{
+                let v=x[k],out=k==="start"?stamp(x.openText):k==="end"?stamp(x.endText):k==="r"||k==="net"?num(v):k==="quantity"?fmt(v,6)+(x.entry_status?" 计划":""):typeof v==="number"?fmt(v):esc(v||"—");
+                return '<td class="clip" title="'+esc(v)+'">'+out+'</td>';
+            }).join("")+'</tr>').join("")+'</tbody></table></div>':empty(),grid("row",btn("显示列",()=>{
+                modal("订单列",()=>grid("form",...Object.entries(columns).map(([k,label])=>'<span>'+inp("col-"+k,"","checkbox",shown.includes(k)?"checked":"")+" "+label+'</span>'),
+                    btn("恢复全部",()=>{shown=Object.keys(columns);panel.close();draw();}),btn("应用",()=>{
+                        const keys=Object.keys(columns).filter(k=>$("#col-"+k).checked);if(!keys.length)return toast("请至少保留一列");shown=keys;panel.close();draw();
+                    },"primary")));
+            }),btn("导出分析 CSV",()=>exportCsv(a))))+'<p>点击订单打开详情、截图、编辑或删除。导出仅包含当前筛选的分析数据，不作为原始备份。</p>';
+}
+function exportCsv(a){
+    const cols={...columns,mfe:"MFE 下限 R",mae:"MAE 下限 R",gap:"回吐 R",position:"离场位置比例",match:"行情匹配",wait:"估算等待 min",grade:"评级",mistake:"失误"};
+    const quote=v=>'"'+(typeof v==="string"&&/^[=+@\-\t\r]/.test(v)?"'":"")+String(v??"").replaceAll('"','""')+'"';
+    const text=[Object.values(cols),...a.map(x=>Object.keys(cols).map(k=>k==="start"?x.openText:k==="end"?x.endText:x[k]??x.exc[k]??x.review[k]))].map(line=>line.map(quote).join(",")).join("\r\n");
+    const link=document.createElement("a");link.href=URL.createObjectURL(new Blob(["\uFEFF"+text],{type:"text/csv"}));link.download="TradingLab-review.csv";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+function settings(){
+    const s=db.settings, labels={maker_fee:"Maker 手续费",taker_fee:"Taker 手续费",maker_slippage:"Maker 滑点",taker_slippage:"Taker 滑点"};
+    modal("偏好设置",()=>grid("form",...Object.keys(labels).map(k=>field(labels[k]+"（小数，0.001 即 0.1%）",inp(k,s.rates[k]))),
+        field("默认标的",inp("default_symbol",s.default_symbol)),field("时区",inp("time_zone",s.time_zone)),field("计价单位",inp("currency",s.currency)),
+        '<p>仅新订单使用新费率。过往订单保留费率快照。时区会影响按日统计。</p>',
+        btn("保存设置",async()=>{
+            await api("settings",{rates:Object.fromEntries(Object.keys(labels).map(k=>[k,val(k)])),default_symbol:val("default_symbol"),time_zone:val("time_zone"),currency:val("currency")});
+            panel.close();await load(false);toast("已保存设置");
+        },"primary")));
+}
+function removeOrder(x){
+    modal("删除订单",()=>grid("stack","确认删除 "+esc(x.symbol)+" · "+x.id.slice(0,8)+"？原截图会保留，CSV 将先备份。",
+        row(btn("取消",()=>detail(x,[x])),btn("确认删除订单",async()=>{
+            await api("delete",{id:x.id,revision:x.updated_at});panel.close();await load(false);toast("订单已删除");
+        },"red"))));
+}
+function edit(x){
+    const d=x?.inputs||{symbol:db.settings.default_symbol},photos=[],removed=new Set();
+    const fields={entry_price:"入场价",exit_price:"平仓价",stop_loss:"初始止损",take_profit:"初始止盈",risk:"风险金额"};
+    const tags=[...(d.tags||[])];
+    function renderTags(){
+        $("#tagline").innerHTML=tags.map((t,i)=>'<button type="button" data-index="'+i+'">'+esc(t)+' ×</button>').join("");
+        $("#tagline").onclick=e=>{if(e.target.dataset.index!=null){tags.splice(+e.target.dataset.index,1);renderTags();}};
+    }
+    function addTag(){const t=val("tagInput").trim();if(t&&!tags.includes(t))tags.push(t);$("#tagInput").value="";renderTags();}
+    modal(x?"编辑订单":"新增订单",()=>grid("stack",
+        row('<span>'+inp("pending","","checkbox",d.entry_status?"checked":"")+' 挂单未成交</span>','<small>可留空 · 按 '+esc(db.settings.time_zone)+' 录入</small>'),
+        grid("trio",field("交易标的",suggest("symbol",[db.settings.default_symbol,...db.settings.used_symbols,...all.map(t=>t.symbol)],d.symbol,"交易标的")),
+            field("方向",sel("direction",["做多","做空"],d.direction,"留空")),field("入场方式",sel("entry_method",["回调挂单","趋势追单"],d.entry_method,"留空"))),
+        grid("form",dateField("entry_time","挂单时间",x?.openText,true),dateField("exit_time","平仓或撤单时间",x?.endText,true)),
+        row("<small>点日历选日期，再点时钟选时分秒</small>",grid("row","<small>从挂单起</small>",
+            ...[5,15,30,60].map(m=>btn("+"+m+" 分",()=>endAfter(m),"chip")))),
+        grid("trio",...Object.entries(fields).map(([k,v])=>field(v,inp(k,d[k])))),
+        '<div class="row" id="tagline"></div>'+field("标签 · 按 Enter 添加",suggest("tagInput",all.flatMap(t=>t.tags),"","标签","输入新标签或选择已有标签")),
+        field("订单备注",area("notes",d.notes)),
+        field("上传截图或直接按 Ctrl+V 粘贴 · 每张 ≤ 10 MB",inp("images","","file",'accept="image/*" multiple')),
+        '<div class="row" id="attachments"></div>',
+        row(btn("取消",()=>panel.close()),btn("保存订单",async ev=>{
+            if(photos.some(p=>!p.data))return toast("截图读取中");
+            const b=ev.target.closest("button");b.disabled=true;
+            try{
+                addTag();
+                const inputs=Object.fromEntries(["symbol","direction","entry_method","notes","entry_time","exit_time",...Object.keys(fields)].map(k=>[k,k==="notes"?val(k):val(k).trim()]));
+                for(const k of ["entry_time","exit_time"]){
+                    if(!$("#"+k).checkValidity())throw Error("请填写完整时间或清空");
+                    if(x&&inputs[k]===(k==="entry_time"?x.openText:x.endText).slice(0,inputs[k].length)&&inputs[k])inputs[k]=k==="entry_time"?x.openText:x.endText;
+                }
+                inputs.tags=tags;inputs.entry_status=$("#pending").checked?"挂单未成交":"";
+                const saved=await api("save",{inputs,id:x?.id,revision:x?.updated_at,images:photos.map(p=>p.data.split(",")[1]),removed:[...removed]});
+                await load(false);detail(all.find(t=>t.id===saved.id),all);toast("订单已保存");
+            }finally{b.disabled=false;}
+        },"primary"))));
+    function attachments(){
+        $("#attachments").innerHTML=(x?.screenshots||[]).map((src,i)=>'<button data-old="'+i+'"><img width="85" src="thumb/'+esc(src)+'">'+(removed.has(src)?"撤销移除":"移除")+'</button>').join("")+
+            photos.map((p,i)=>'<button data-new="'+i+'">'+(p.data?'<img width="85" src="'+p.data+'">':"读取中")+' ×</button>').join("");
+    }
+    $("#attachments").onclick=e=>{
+        const el=e.target.closest("button");if(!el)return;
+        if(el.dataset.old!=null){const src=x.screenshots[+el.dataset.old];if(removed.has(src))removed.delete(src);else removed.add(src);}
+        else photos.splice(+el.dataset.new,1);attachments();
+    };
+    function addFiles(files){
+        for(const file of files){
+            if(!file.type.startsWith("image/")||file.size>10485760){toast("请选择不超过 10 MB 的图片");continue;}
+            const item={},reader=new FileReader();photos.push(item);
+            reader.onload=()=>{item.data=reader.result;if($("#attachments"))attachments();};
+            reader.onerror=()=>{photos.splice(photos.indexOf(item),1);toast("图片读取失败");};
+            reader.readAsDataURL(file);
+        }
+        attachments();
+    }
+    dateContext("entry_time","exit_time","同平仓日");
+    dateContext("exit_time","entry_time","同挂单日");
+    renderTags();attachments();
+    $("#tagInput").onchange=e=>{if(e.target.id==="tagInput")addTag();};
+    $("#images").onchange=e=>{addFiles(e.target.files);e.target.value="";};
+    $("#tagInput").onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();addTag();}};
+    panel.onpaste=e=>{if($("#images")&&e.clipboardData.files.length){e.preventDefault();addFiles(e.clipboardData.files);}};
+}
+
+
+// The sample is fixed across all excursion thresholds; a trade can satisfy several.
+function excursionReport(){
+    if(!matched.length)return "";
+    const W=660,H=315,left=52,base=H-37,right=W-22;
+    const mx=Math.max(1,...matched.map(x=>x.exc.mfe)),hi=Math.max(1,...matched.map(x=>x.r)),lo=Math.min(0,...matched.map(x=>x.r));
+    const X=v=>left+(right-left)*v/mx,Y=v=>base-(base-15)*(v-lo)/(hi-lo);
+    let svg='<rect x="'+X(1)+'" y="'+Y(0)+'" width="'+(right-X(1))+'" height="'+(base-Y(0))+'" fill="var(--red)" opacity=".1"/>';
+    for(let i=0;i<5;i++){
+        const v=lo+i*(hi-lo)/4,t=i*mx/4;
+        svg+='<path class="tick" d="M'+left+' '+Y(v)+'H'+right+' M'+X(t)+' 15V'+base+'"/>'+
+             '<text x="43" y="'+(Y(v)+4)+'" text-anchor="end">'+fmt(v,1)+'</text><text x="'+X(t)+'" y="'+(base+19)+'" text-anchor="middle">'+fmt(t,1)+'</text>';
+    }
+    svg+='<path stroke="var(--muted)" stroke-dasharray="4 3" d="M'+left+' '+Y(0)+'H'+right+' M'+X(1)+' 15V'+base+'"/>';
+    for(const x of matched){
+        const hint=stamp(x.openText)+" · "+x.direction+"\nMFE "+fmt(x.exc.mfe)+" R · 净收益 "+sign(x.r)+" R";
+        svg+='<circle data-point="'+esc(hint)+'" '+act(()=>detail(x,matched))+' cx="'+X(x.exc.mfe)+'" cy="'+Y(x.r)+'" r="4.2" fill="var(--'+(x.r>0?"green":"red")+')" opacity=".78"/>';
+    }
+    const records=[.5,1,1.5,2,3].map(t=>{
+        const hit=matched.filter(x=>x.exc.mfe>=t),lost=hit.filter(x=>x.r<=0);
+        return tr(["≥ "+t+"R",hit.length,lost.length,pct(ratio(lost.length,hit.length)),num(mean(hit,x=>x.r))],()=>list("毛浮盈达到 "+t+"R 的订单",hit));
+    }).join("");
+    return grid("dash",card("浮盈有没有留下来",'<svg class="chart" viewBox="0 0 '+W+' '+H+'">'+svg+'</svg><p>横轴为最大毛浮盈 R，纵轴为实际净 R。右下阴影区为毛浮盈至少 1R、平仓未盈利的订单。点击圆点查看行情。</p>'),
+        card("达到浮盈后",table(["毛浮盈","触及","未盈利","未盈利率","均净 R"],records)+'<p>同一笔订单可以达到多个门槛。仅以估算持仓完整分钟及成交价计算。点击查看该行样本。</p>'))+
+        grid("duo",card("等候时长 · 累计净 R",rank(matched,"等待触价分钟")),card("估算持仓 · 累计净 R",rank(matched,"估算持仓分钟")));
+}
+
+load().catch(err=>{page.textContent="本地读取失败 · "+err.message;console.error(err);});

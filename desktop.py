@@ -1,47 +1,48 @@
 """Windows desktop entry point for the local trading journal."""
 
 import argparse
-import asyncio
-from concurrent.futures import Future
 import ctypes
 from hashlib import sha256
 import multiprocessing
 import os
 from pathlib import Path
-import socket
 import sys
-from threading import Thread
 import traceback
+from threading import Event, Thread
+from time import sleep
 
 
-def serve(assets, ready):
-    async def run():
-        from streamlit.web import bootstrap
-        from streamlit.web.server import server
-        from launch import WindowsStaticAssets
+from modules.server import local_server
 
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        bootstrap.load_config_options({
-            "global.developmentMode": False, "server.headless": True,
-            "server.address": "127.0.0.1", "server.port": port,
-            "server.fileWatcherType": "none", "server.useStarlette": False,
-            "browser.gatherUsageStats": False,
-        })
-        server.StaticFileHandler = WindowsStaticAssets
-        app = server.Server(str(assets / "app.py"), False)
-        await app.start()
-        ready.set_result((port, asyncio.get_running_loop(), app))
-        await app.stopped
 
-    try:
-        asyncio.run(run())
-    except BaseException as exc:
-        if not ready.done():
-            ready.set_exception(RuntimeError(str(exc) or type(exc).__name__))
-        else:
-            raise
+def guard_diary(window):
+    # WebView2 dispatches scripts on the window thread. Return from FormClosing
+    # before waiting for the editor to finish writing its last changes.
+    checking, ready = Event(), Event()
+
+    def finish():
+        try:
+            while True:
+                state = window.run_js("window.diaryClose?.() ?? 'ready'")
+                if state != "saving":
+                    break
+                sleep(.08)
+            if state == "failed":
+                return
+            ready.set()
+            window.destroy()
+        finally:
+            checking.clear()
+
+    def closing():
+        if ready.is_set() or not window.events.loaded.is_set():
+            return True
+        if not checking.is_set():
+            checking.set()
+            Thread(target=finish, daemon=True).start()
+        return False
+
+    window.events.closing += closing
 
 
 def main():
@@ -53,7 +54,6 @@ def main():
     os.environ["TRADING_LAB_DATA_DIR"] = str(data)
     local.mkdir(parents=True, exist_ok=True)
     assets = Path(__file__).resolve().parent
-    os.chdir(assets)  # Streamlit reads the bundled .streamlit/config.toml from cwd.
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p
@@ -68,19 +68,14 @@ def main():
             return
         import webview
 
-        ready = Future()
-        worker = Thread(target=serve, args=(assets, ready), daemon=True)
-        worker.start()
-        port, loop, app = ready.result(timeout=90)
-        try:
-            webview.create_window("Trading Lab", f"http://127.0.0.1:{port}/",
-                                  width=1440, height=900, min_size=(800, 540))
+        webview.settings["ALLOW_DOWNLOADS"] = True
+        with local_server(data) as url:
+            window = webview.create_window("Trading Lab  ·  交易研究室", url, text_select=True,
+                                  width=1520, height=960, min_size=(940, 640), background_color="#101319")
+            guard_diary(window)
             webview.start(gui="edgechromium", private_mode=False,
                           icon=str(assets / "components" / "trading-lab.ico"),
                           storage_path=str(local / "WebView2"))
-        finally:
-            loop.call_soon_threadsafe(app.stop)
-            worker.join(timeout=15)
     finally:
         kernel.CloseHandle(handle)
 

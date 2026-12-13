@@ -16,12 +16,12 @@ import streamlit as st
 from streamlit import runtime
 
 from modules.calculations import calculate
-from modules.charts import equity_figures, outcome_figure
+from modules.review import render_review
 from modules.orders import (
     DIRECTIONS, ENTRIES, EXITS, OUTCOMES, PENDING_ENTRY, PRICE_LABELS, RATE_LABELS,
     Inputs, Rates, Settings, number, parse_time, zone,
 )
-from modules.statistics import Filters, GROUPS, classify, filter_rows, group_by_close_day, summarize
+from modules.statistics import Filters, filter_rows, group_by_close_day, summarize
 from modules.storage import IMAGE_LIMIT, Storage, screenshot_png
 
 ROOT = Path(__file__).resolve().parent
@@ -177,21 +177,28 @@ def settings_dialog(store, settings):
                 st.rerun()
 
 
-def filters_panel(symbols, tz, prefix, container):
+def filters_panel(symbols, tz, prefix, container, rows):
     with container:
         first, second, third, fourth = st.columns(4)
-        start = first.date_input("开仓起始日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-start")
-        end = second.date_input("开仓结束日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-end")
+        basis = fourth.selectbox("日期依据", ["开仓时间", "平仓时间"], key=f"{prefix}-basis")
+        start = first.date_input("起始日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-start")
+        end = second.date_input("结束日期", None, DAY_MIN, DAY_MAX, key=f"{prefix}-end")
         symbol = third.multiselect("交易标的", symbols, key=f"{prefix}-symbol")
         direction = fourth.multiselect("交易方向", DIRECTIONS, key=f"{prefix}-direction")
         entry = first.multiselect("入场方式", ENTRIES, key=f"{prefix}-entry")
         reason = second.multiselect("出场原因", EXITS, key=f"{prefix}-exit")
         status = third.multiselect("订单状态", OUTCOMES, key=f"{prefix}-status")
-        st.caption(f"日期按开仓时间和当前时区筛选（{tz}），包含起止当天。")
+        tags = sorted({tag for t, _ in rows for tag in t.inputs.tags})
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            query = st.text_input("搜索", placeholder="备注、订单 ID 或标签", key=f"{prefix}-query")
+            untagged = st.checkbox("仅无标签", key=f"{prefix}-untagged")
+            chosen = st.multiselect("标签（任一匹配）", tags, key=f"{prefix}-tags", disabled=untagged)
+        st.caption(f"日期按{basis}筛选（{tz}），包含起止当天。")
         if start and end and end < start:
             st.error("结束日期不得早于起始日期。")
             return None
-    return Filters(start, end, tuple(symbol), tuple(direction), tuple(entry), tuple(reason), tuple(status))
+    return Filters(start, end, tuple(symbol), tuple(direction), tuple(entry), tuple(reason), tuple(status),
+                   basis == "平仓时间", () if untagged else tuple(chosen), query.strip(), untagged)
 
 
 def column_picker(headers, currency):
@@ -220,24 +227,25 @@ def orders_page(rows, symbols, settings, tz):
     ledger = st.container(border=True, key="ledger")
     currency = settings.currency
     columns = [
-        "交易标的", "状态", "净收益", "开仓时间", "平仓时间", "交易方向", "入场方式",
+        "交易标的", "状态", "净 R", "净收益", "开仓时间", "平仓时间", "交易方向", "入场方式",
         "出场原因", "风险金额", "持仓量", "计划盈亏比", "持仓时长", "订单 ID", "备注", "标签", "操作",
     ]
     with ledger.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
         st.subheader("订单列表", width="content")
         with st.popover("显示列", icon=":material/view_column:"):
             hidden = column_picker(columns, currency)
-    filters = filters_panel(symbols, settings.time_zone, "orders", ledger)
+    filters = filters_panel(symbols, settings.time_zone, "orders", ledger, rows)
     if filters is None:
         return
     rows = filter_rows(rows, filters, tz)
     summary = summarize(rows)
     with summary_panel:
-        total, pending, completed, win_rate, net = st.columns(5)
+        total, pending, completed, win_rate, multiple, net = st.columns(6)
         total.metric("订单总数", summary["total"], border=True)
         pending.metric(PENDING_ENTRY, summary["pending_entry"], border=True)
         completed.metric("有效交易", summary["valid"], border=True)
         win_rate.metric("胜率", percent(summary["win_rate"]), border=True)
+        multiple.metric("累计净 R", digits(summary["net_r"]) if summary["valid"] else "—", border=True)
         net.metric(f"累计净收益 ({settings.currency})", digits(summary["net"]), border=True)
     if not rows:
         ledger.info("暂无符合条件的订单。" if filters != Filters() else "还没有订单，点击「新增订单」开始记录。")
@@ -255,6 +263,7 @@ def orders_page(rows, symbols, settings, tz):
         "入场方式": lambda trade, r: trade.inputs.entry_method or None,
         "出场原因": lambda trade, r: r.exit_reason,
         "状态": lambda trade, r: r.status,
+        "净 R": lambda trade, r: r.net_r,
         f"净收益 ({currency})": lambda trade, r: r.net,
         f"风险金额 ({currency})": lambda trade, r: r.risk,
         "持仓量": lambda trade, r: r.quantity,
@@ -277,7 +286,7 @@ def orders_page(rows, symbols, settings, tz):
         {"id": trade.id, "hasImages": any(
             st.session_state.store.screenshot_path(trade.id, name).is_file() for name in trade.screenshots
         ), "cells": [
-            trade.inputs.symbol or "—", result.status, digits(result.net), display_time(result.entry_time, tz),
+            trade.inputs.symbol or "—", result.status, digits(result.net_r), digits(result.net), display_time(result.entry_time, tz),
             display_time(result.exit_time, tz), trade.inputs.direction or "—", trade.inputs.entry_method or "—",
             result.exit_reason or "—", digits(result.risk), position_size_text(result), digits(result.planned_rr),
             duration_text(result.duration.total_seconds() if result.duration is not None else None), trade.id[:8],
@@ -557,7 +566,7 @@ def detail_page(store, trade, result, settings, tz):
 
 def calendar_page(rows, settings, tz):
     st.header("盈亏日历")
-    st.caption(f"按平仓时间（{settings.time_zone}）归属日期，净收益已扣除手续费与滑点，单位为 {settings.currency}。")
+    st.caption(f"按平仓时间（{settings.time_zone}）归属日期，主数字与颜色按当日累计净 R，次行为净收益与笔数。金额单位为 {settings.currency}。")
     days, untimed = group_by_close_day(rows, tz)
     if untimed:
         st.info(f"有 {untimed} 笔有效交易缺少平仓时间，补录后即可归入日历。")
@@ -577,11 +586,14 @@ def calendar_page(rows, settings, tz):
     with localcontext() as ctx:
         ctx.prec = 180
         nets = {day: sum(result.net for _, result in trades) for day, trades in month_days.items()}
+        multiples = {day: sum(result.net_r for _, result in trades) for day, trades in month_days.items()}
+        month_r = sum(multiples.values(), Decimal(0))
         month_net = sum(nets.values(), Decimal(0))
-    cols = st.container(key="performance_summary").columns(3)
-    cols[0].metric(f"月度净收益 ({settings.currency})", digits(month_net), border=True)
-    cols[1].metric("平仓笔数", sum(map(len, month_days.values())), border=True)
-    cols[2].metric("有平仓的天数", len(month_days), border=True)
+    cols = st.container(key="performance_summary").columns(4)
+    cols[0].metric("月度净 R", digits(month_r), border=True)
+    cols[1].metric(f"月度净收益 ({settings.currency})", digits(month_net), border=True)
+    cols[2].metric("平仓笔数", sum(map(len, month_days.values())), border=True)
+    cols[3].metric("有平仓的天数", len(month_days), border=True)
 
     selected = st.session_state.get("calendar_selection")
     if selected is None or (selected.year, selected.month) != (year, month) or selected.day not in month_days:
@@ -592,8 +604,8 @@ def calendar_page(rows, settings, tz):
             cell = {"day": day}
             if day in nets:
                 net = nets[day]
-                cell.update(net=digits(net), count=len(month_days[day]),
-                            outcome="盈利" if net > 0 else "亏损" if net < 0 else "保本")
+                cell.update(net=digits(net), multiple=digits(multiples[day]), count=len(month_days[day]),
+                            outcome="盈利" if multiples[day] > 0 else "亏损" if multiples[day] < 0 else "保本")
             cells.append(cell)
     clicked = calendar_grid(data={"cells": cells, "selected": selected.day if selected else None},
                             key=f"close-grid-{year}-{month}", on_day_change=lambda: None).day
@@ -606,74 +618,29 @@ def calendar_page(rows, settings, tz):
     st.subheader(f"{selected.month} 月 {selected.day} 日 · 平仓明细")
     st.dataframe([{
         "平仓时间": display_time(result.exit_time, tz), "交易标的": trade.inputs.symbol,
-        "方向": trade.inputs.direction, "毛收益": digits(result.gross), "手续费": digits(result.fees),
+        "方向": trade.inputs.direction, "净 R": digits(result.net_r), "毛收益": digits(result.gross), "手续费": digits(result.fees),
         "滑点损耗": digits(result.slippage), f"净收益 ({settings.currency})": digits(result.net),
     } for trade, result in month_days[selected.day]], hide_index=True, width="stretch")
 
 
 def statistics_page(rows, symbols, settings, tz):
-    st.header("汇总统计")
-    filters = filters_panel(symbols, settings.time_zone, "stats", st.expander("筛选条件", icon=":material/tune:"))
+    with st.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
+        st.header("交易复盘", width="content")
+        with st.popover("统计口径", icon=":material/info:"):
+            st.write("1R 是每笔订单的初始风险金额。单笔净 R = 扣费及滑点后的净收益 ÷ 初始风险。"
+                     "累计净 R 逐笔相加，单笔期望为样本均值。")
+            st.write("回撤按平仓时间从零起算，表示历史峰值到后续低点的差。R 与金额的峰谷可能不同。"
+                     "未成交和无效记录仅计数，保本计入胜率分母。")
+    filters = filters_panel(symbols, settings.time_zone, "stats",
+                            st.expander("筛选订单", icon=":material/tune:"), rows)
     if filters is None:
         return
-    rows = filter_rows(rows, filters, tz)
-    s = summarize(rows)
-    currency = settings.currency
-    highlights = (
-        (f"累计净收益 ({currency})", digits(s["net"])), ("胜率", percent(s["win_rate"])),
-        (f"最大回撤金额 ({currency})", digits(s["max_drawdown"])),
-        ("有效交易笔数", s["valid"]),
-    )
-    for col, (label, value) in zip(st.container(key="performance_summary").columns(4), highlights):
-        col.metric(label, value, border=True)
-    groups = {
-        "订单分布": (
-            ("总订单数", s["total"]), ("盈利笔数", s["wins"]), ("亏损笔数", s["losses"]),
-            ("保本笔数", s["flat"]), (PENDING_ENTRY, s["pending_entry"]),
-            ("数据不完整", s["incomplete"]), ("数据无效", s["invalid"]),
-        ),
-        "收益与成本": (
-            (f"累计毛收益 ({currency})", digits(s["gross"])), (f"累计风险金额 ({currency})", digits(s["risk"])),
-            (f"累计手续费 ({currency})", digits(s["fees"])), (f"累计滑点损耗 ({currency})", digits(s["slippage"])),
-            (f"平均单笔净收益 ({currency})", digits(s["avg_net"])), (f"平均盈利金额 ({currency})", digits(s["avg_win"])),
-            (f"平均亏损金额 ({currency})", digits(s["avg_loss"])),
-        ),
-        "交易表现": (
-            ("实际平均盈亏比", digits(s["avg_rr"])), ("Profit Factor", digits(s["profit_factor"])),
-            ("平均持仓时长", duration_text(s["avg_seconds"])), ("最长连续盈利笔数", s["longest_win"]),
-            ("最长连续亏损笔数", s["longest_loss"]),
-        ),
-    }
-    with st.container(border=True):
-        for tab, metrics in zip(st.tabs(list(groups)), groups.values()):
-            for index in range(0, len(metrics), 4):
-                for col, (label, value) in zip(tab.columns(4), metrics[index:index + 4]):
-                    col.metric(label, value)
-    if s["untimed"]:
-        st.info(f"{s['untimed']} 笔有效交易缺少平仓时间，已计入金额和盈亏比例，未计入时间序列、最大回撤和连盈连亏。")
-    if not s["valid"]:
-        st.info("当前筛选下暂无有效交易。")
-        return
-    st.subheader("收益图表")
-    if s["curve"]:
-        for index, figure in enumerate(equity_figures(s["curve"], tz, currency)):
-            if index % 2 == 0:
-                cols = st.columns(2)
-            cols[index % 2].plotly_chart(figure, key=f"curve-{index}")
-    st.plotly_chart(outcome_figure(s), key="outcome")
-
-    st.subheader("分类统计")
-    for tab, group in zip(st.tabs(GROUPS), GROUPS):
-        table = pd.DataFrame([
-            {
-                group: row["name"], "有效交易笔数": row["count"], "胜率": percent(row["win_rate"]),
-                f"累计净收益 ({currency})": digits(row["net"]),
-                f"平均净收益 ({currency})": digits(row["avg_net"]),
-                f"累计交易成本 ({currency})": digits(row["costs"]),
-            }
-            for row in classify(rows, group)
-        ])
-        tab.dataframe(table, hide_index=True, width="stretch")
+    if filters != Filters():
+        st.text("筛选已启用 · " + "　".join(str(x) for x in (
+            "平仓" if filters.by_close else "开仓", filters.start, filters.end,
+            *filters.symbol, *filters.direction, *filters.entry, *filters.reason, *filters.status,
+            *filters.tags, filters.query, "仅无标签" if filters.untagged else "") if x))
+    render_review(filter_rows(rows, filters, tz), settings, tz, image_dialog)
 
 
 def main():
@@ -684,7 +651,7 @@ def main():
             f'Trading Lab <small>v{VERSION}</small></div>', width="content",
         )
         nav = st.segmented_control(
-            "导航", ("订单管理", "汇总统计", "盈亏日历"), default="订单管理", required=True, label_visibility="collapsed",
+            "导航", ("订单管理", "交易复盘", "盈亏日历"), default="交易复盘", required=True, label_visibility="collapsed",
         )
         show_settings = st.button("全局设置", icon=":material/settings:", key="workspace_settings")
     try:
@@ -707,7 +674,7 @@ def main():
     if nav == "盈亏日历":
         calendar_page(rows, settings, tz)
         return
-    if nav == "汇总统计":
+    if nav == "交易复盘":
         statistics_page(rows, symbols, settings, tz)
         return
     screen = st.session_state.get("screen", "list")

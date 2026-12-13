@@ -74,3 +74,23 @@
     .st-key-performance_summary [data-testid="stColumn"] { width: 100%; min-width: 0; }
     .st-key-ledger_summary [data-testid="stColumn"]:first-child { grid-column: 1 / -1; }
 }
+
+.review-tiles {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .85rem; font-variant-numeric: tabular-nums;
+}
+.review-tiles > div {
+    display: grid; gap: .3rem; padding: 1rem 1.2rem;
+    border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+    border-radius: .85rem; overflow-wrap: anywhere;
+}
+.review-tiles.main > div { background: color-mix(in srgb, #54ad98 6%, transparent); }
+.review-tiles.main > div:first-child { background: #134a43; color: #f0fff9; }
+.review-tiles.main > div:first-child strong { color: #adf4d9; }
+.review-tiles small { font-size: .85rem; font-weight: 550; }
+.review-tiles strong { font: 650 clamp(1.2rem, 1.8vw, 1.7rem)/1.3 system-ui; letter-spacing: -.025em; }
+.review-tiles.main strong { font-size: clamp(1.55rem, 2.5vw, 2.25rem); }
+.review-tiles span { opacity: .78; font-size: .8rem; }
+@media (max-width: 920px) {
+    .review-tiles { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}

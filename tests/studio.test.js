@@ -1,0 +1,69 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const {stats,split,simulate,excursion,aggregate}=require("../studio/analytics.js");
+const minute=60000;
+const trade={symbol:"BTCUSDT.P",start:0,end:4*minute,entry_price:100,exit_price:104,price_risk:2,
+    grossR:2,direction:"做多",valid:true};
+const bars=[
+    [0,117,124,115,120],
+    [minute,102,112,96,101],
+    [minute*2,101,106,99,105],
+    [minute*3,105,106,98,102],
+    [minute*4,102,110,94,104]
+];
+const market=new Map(bars.map(b=>[b[0],b]));
+test("Opening a limit order is distinct from first touch; partial bars produce bounds",()=>{
+    const e=excursion(trade,market);
+    assert.equal(e.wait,1);
+    assert.equal(e.mfe,3);
+    assert.equal(e.mae,1);
+    assert.equal(e.best,6);
+    assert.equal(e.worst,3);
+    assert.equal(e.gap,1);
+    assert.equal(e.position,.75);
+    assert.equal(e.peakTime,minute*2);
+    assert.equal(e.bestPrice,106);
+});
+test("Short trades reverse favorable and adverse prices",()=>{
+    const e=excursion({...trade,direction:"做空",grossR:-2},market);
+    assert.equal(e.mfe,1);
+    assert.equal(e.mae,3);
+    assert.equal(e.gap,3);
+    assert.equal(e.position,.25);
+    assert.equal(e.bestPrice,98);
+});
+test("Missing minutes, price mismatches, and canceled orders do not get MFE",()=>{
+    const gap=new Map(market);
+    gap.delete(minute*2);
+    assert.equal(excursion(trade,gap).mfe,undefined);
+    assert.equal(excursion({...trade,exit_price:180},market).mfe,undefined);
+    assert.equal(excursion({...trade,valid:false},market).mfe,undefined);
+    const m=new Map(market);
+    m.set(4*minute,[4*minute,101,102,98,100]);
+    assert.equal(excursion(trade,m).match,"前一分钟");
+});
+test("Aggregated candles use only bars passed up to the replay cursor",()=>{
+    for(const step of [5,15,60]){
+        assert.deepEqual(aggregate(bars.slice(0,3),step),[[0,117,124,96,105]]);
+        assert.deepEqual(aggregate(bars,step),[[0,117,124,94,104]]);
+    }
+    assert.deepEqual(aggregate(bars,1),bars);
+});
+const row=(n,start,end,r)=>({id:String(n),start,end,r,net:2*r,risk:2,cost:.1,grossR:r+.1,day:"a",close:"a",tags:["X","Y"]});
+const a=[row(1,0,10,-1),row(2,5,7,2),row(3,11,15,-3),row(4,16,18,1)];
+test("Simulations cannot use future outcomes or outcomes from excluded orders",()=>{
+    assert.deepEqual(simulate(a,{streak:1,pause:1}).kept.map(x=>x.id),["1","2"]);
+    assert.deepEqual(simulate(a,{loss:1}).kept.map(x=>x.id),["1","2","3"]);
+    assert.equal(simulate(a,{cap:2}).skipped.length,2);
+    assert.equal(simulate(a,{cost:0}).kept[0].r,-.9);
+    assert.equal(a[0].r,-1);
+});
+test("Drawdown uses close order and grouped tags overlap only across groups",()=>{
+    const s=stats(a);
+    assert.equal(s.dd,4);
+    assert.equal(s.r,-1);
+    assert.equal(s.episodes[0].start,1);
+    assert.equal(s.episodes[0].low,3);
+    assert.equal(split(a,"标签").length,2);
+    assert.equal(split(a,"标签")[0].n,4);
+});

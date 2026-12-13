@@ -1,0 +1,84 @@
+import base64
+from dataclasses import asdict
+from io import BytesIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from PIL import Image
+
+from modules.market import DAY, MINUTE, candles, required_days
+from modules.orders import Inputs
+from modules.server import local_server
+from modules.storage import Storage
+
+
+class Studio(unittest.TestCase):
+    def test_desktop_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "data"
+            store = Storage(data)
+            raw = Inputs("BTCUSDT.P", "做多", "回调挂单", "2021-01-01T00:15:00+08:00",
+                         "2021-01-01T01:21:00+08:00", "111", "112.123456789", "110", "114",
+                         "10", "备注", "", ("a", "b"))
+            shot = BytesIO()
+            Image.new("RGB", (32, 20)).save(shot, "PNG")
+            original = store.save_trade(raw, images=(shot.getvalue(),))
+            initial = store.csv_path.read_bytes()
+            with local_server(data) as url:
+                def read(path):
+                    return urlopen(url + path, timeout=5).read()
+
+                def post(path, **kw):
+                    req = Request(url + path, json.dumps(kw).encode(), {"X-Trading-Lab": "studio"})
+                    return json.load(urlopen(req, timeout=5))
+
+                self.assertIn(b"studio.css", read(""))
+                snap = json.loads(read("snapshot"))
+                row = snap["orders"][0]
+                self.assertEqual(row["entry_time"], "2021-01-01T00:15:00")
+                self.assertEqual(row["inputs"]["exit_price"], raw.exit_price)
+                self.assertEqual(read("image/" + original.screenshots[0]),
+                                 store.screenshot_path(original.id, original.screenshots[0]).read_bytes())
+                self.assertTrue(read("thumb/" + original.screenshots[0]))
+                self.assertEqual(json.loads(read("market")), [])
+                post("journal", key=original.id, grade="A", note="review")
+                self.assertEqual(store.csv_path.read_bytes(), initial)
+                with self.assertRaises(HTTPError):
+                    post("journal", key=original.id, note="stale")
+                with self.assertRaises(HTTPError):
+                    urlopen(url+"delete", b"{}")
+                s = snap["settings"]
+                s["rates"]["maker_fee"] = "0.012"
+                post("settings", **s)
+                body = dict(inputs=dict(row["inputs"], notes="new", entry_time=row["entry_time"]),
+                            images=[], removed=[], id=original.id, revision=original.updated_at)
+                post("save", **body)
+                edited = store.list_trades()[0]
+                self.assertEqual(edited.rates, original.rates)
+                self.assertEqual(edited.screenshots, original.screenshots)
+                self.assertEqual(edited.inputs.entry_time, raw.entry_time)
+                self.assertEqual(edited.inputs.tags, raw.tags)
+                with self.assertRaises(HTTPError):
+                    post("save", **body)
+                post("delete", id=edited.id, revision=edited.updated_at)
+                self.assertEqual(store.list_trades(), [])
+                post("save", inputs=asdict(raw), removed=[],
+                     images=[base64.b64encode(shot.getvalue()).decode()])
+                self.assertEqual(str(store.list_trades()[0].rates.maker_fee), "0.012")
+                self.assertTrue(required_days(store.list_trades()))
+            with self.assertRaises(OSError):
+                urlopen(url, timeout=2)
+
+    def test_candle_cache_works_offline(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            fixture = [[DAY+i*MINUTE, 100, 103, 99, 101] for i in range(1440)]
+            with patch("modules.market.pages", return_value=fixture) as pages:
+                self.assertEqual(candles(path, [1], True), fixture)
+                self.assertEqual(candles(path, [1], True), fixture)
+                self.assertEqual(pages.call_count, 1)
