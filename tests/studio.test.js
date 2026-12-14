@@ -1,6 +1,6 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {stats,split,simulate,excursion,aggregate}=require("../studio/analytics.js");
+const {stats,split,compareGroups,simulate,excursion,aggregate}=require("../studio/analytics.js");
 const minute=60000;
 const trade={symbol:"BTCUSDT.P",start:0,end:4*minute,entry_price:100,exit_price:104,price_risk:2,
     grossR:2,direction:"做多",valid:true};
@@ -51,6 +51,13 @@ test("Aggregated candles use only bars passed up to the replay cursor",()=>{
 });
 const row=(n,start,end,r)=>({id:String(n),start,end,r,net:2*r,risk:2,cost:.1,grossR:r+.1,day:"a",close:"a",tags:["X","Y"]});
 const a=[row(1,0,10,-1),row(2,5,7,2),row(3,11,15,-3),row(4,16,18,1)];
+test("Comparison uses average cost, honors sample threshold and distinguishes cross groups",()=>{
+    const rows=a.map((x,i)=>({...x,symbol:i?"B":"A",cost:i?0.1:0.2,direction:i%2?"做多":"做空"}));
+    assert.deepEqual(compareGroups(rows,"标的","",1,"avgCost").map(g=>g.name),["A","B"]);
+    assert.deepEqual(compareGroups(rows,"标的","",2,"avgCost").map(g=>g.name),["B"]);
+    assert.deepEqual(compareGroups(rows,"标的","交易方向",2,"n").map(g=>g.name),["B · 做多"]);
+    assert.deepEqual(compareGroups(rows,"标的","交易方向",3,"avg"),[]);
+});
 test("Simulations cannot use future outcomes or outcomes from excluded orders",()=>{
     assert.deepEqual(simulate(a,{streak:1,pause:1}).kept.map(x=>x.id),["1","2"]);
     assert.deepEqual(simulate(a,{loss:1}).kept.map(x=>x.id),["1","2","3"]);

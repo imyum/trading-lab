@@ -80,7 +80,12 @@ const dimensions={
 function split(rows,dim,dim2=""){
     return [...groups(rows,dimensions[dim])].flatMap(([name,a])=>
         [...groups(a,dim2?dimensions[dim2]:()=>"")].map(([sub,b])=>
-            ({name:sub?name+" · "+sub:name,rows:b,...stats(b)})));
+            ({key:JSON.stringify([name,sub]),name:sub?name+" · "+sub:name,rows:b,...stats(b)})));
+}
+function compareGroups(rows,first,second,minimum,rankBy){
+    return split(rows,first,second).filter(g=>g.n>=minimum)
+        .map(g=>({...g,avgCost:g.cost/g.n}))
+        .sort((a,b)=>(b[rankBy]??-Infinity)-(a[rankBy]??-Infinity));
 }
 // Only outcomes known strictly before a new entry may affect that entry.
 function simulate(rows,rules={},annotate=false){
@@ -168,4 +173,4 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={stats,curve,split,simulate,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};

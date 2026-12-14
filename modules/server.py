@@ -50,6 +50,7 @@ class Journal:
         self.cache = cache or data.parent / ".market-cache"
         self.diary = Diary(data / "diary")
         self.notes = data / "review-v2.json"
+        self.columns = data / "order-columns.json"
         self.lock = Lock()
         self.sync_lock = Lock()
         self.closing = Event()
@@ -58,6 +59,13 @@ class Journal:
     def reviews(self):
         return json.loads(self.notes.read_text("utf-8")) if self.notes.exists() else {}
 
+    def read_columns(self):
+        try:
+            keys = json.loads(self.columns.read_text("utf-8"))
+            return keys if isinstance(keys, list) else []
+        except (ValueError, OSError):
+            return []
+
     def snapshot(self):
         with self.lock:
             settings = self.store.read_settings()
@@ -65,7 +73,7 @@ class Journal:
             tz = zone(settings.time_zone)
             return dict(settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
                         orders=[serialize(t, tz) for t in trades], reviews=self.reviews(),
-                        days=required_days(trades), progress=self.progress)
+                        days=required_days(trades), progress=self.progress, columns=self.read_columns())
 
     def market(self, sync=False):
         days = required_days(self.store.list_trades())
@@ -89,6 +97,13 @@ class Journal:
         with self.lock:
             if action in ("diary-save", "diary-trash", "diary-photo"):
                 return self.diary.update(action, body)
+            if action == "columns":
+                keys = body["columns"]
+                if not isinstance(keys, list) or len(keys) > 100 or not all(
+                        isinstance(k, str) and k.isidentifier() and len(k) <= 64 for k in keys):
+                    raise ValueError("订单显示列无效")
+                atomic_write(self.columns, encode(keys))
+                return {}
             if action == "journal":
                 items = self.reviews()
                 key = body["key"]
@@ -182,9 +197,10 @@ class Handler(BaseHTTPRequestHandler):
                 output = journal.market()
             elif path == "progress":
                 output = journal.progress
+            elif path == "sync":
+                return self.send_data(encode({"error": "行情同步需要 POST 请求"}), "application/json", 405)
             else:
-                self.send_error(404)
-                return
+                return self.send_data(encode({"error": "本地接口不存在"}), "application/json", 404)
             self.send_data(encode(output), "application/json")
         except (ValueError, ArithmeticError, KeyError, TypeError, OSError, IndexError) as exc:
             self.send_data(encode({"error": str(exc)}), "application/json", 400)
