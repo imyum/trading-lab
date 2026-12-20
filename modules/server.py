@@ -18,7 +18,7 @@ from .diary import Diary
 from .market import candles, required_days
 from .orders import Inputs, Rates, Settings, zone, parse_time
 from .storage import Storage, atomic_write
-from .wallet import Wallet
+from .wallet import Wallet, previous_closes
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = {"wallet.js": ("wallet.js", "text/javascript"),
@@ -78,7 +78,9 @@ class Journal:
             trades = self.store.list_trades()
             tz = zone(settings.time_zone)
             wallet = Wallet(self.store.root, trades)
-            return dict(wallet=wallet.snapshot(), preferences=self.preferences(), settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
+            account = wallet.snapshot()
+            account["previousCloses"] = previous_closes(account["entries"], tz)
+            return dict(wallet=account, preferences=self.preferences(), settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
                         orders=[serialize(t, tz, wallet.results[t.id]) for t in trades], reviews=self.reviews(),
                         days=required_days(trades), progress=self.progress, columns=self.read_columns())
 

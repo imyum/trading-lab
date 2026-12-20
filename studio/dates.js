@@ -37,6 +37,30 @@ const LabDates = (() => {
         const start = (fromParts(y,m,1).getUTCDay()+6)%7;
         return Array.from({length:42},(_,i)=>dateText(fromParts(y,m,1-start+i)));
     }
-    return {parseDate, parseTime, shift, addMinutes, cells, pad};
+    // All weeks intersecting the month, including the full boundary weeks.
+    function periods(month,unit) {
+        if(unit==="月")return Array.from({length:12},(_,i)=>{
+            const start=month.slice(0,4)+"-"+pad(i+1)+"-01";
+            return {start,end:shift(start,1,-1),label:(i+1)+" 月"};
+        });
+        const days=cells(month+"-01");
+        if(unit==="周"){
+            const weeks=[];
+            for(let i=0;i<days.length;i+=7){
+                const week=days.slice(i,i+7).filter(Boolean);
+                if(!week.some(d=>d.startsWith(month)))continue;
+                const start=week[0],end=week.at(-1);
+                weeks.push({start,end,label:start.slice(5)+" – "+end.slice(5)});
+            }
+            return weeks;
+        }
+        return days.filter(d=>d?.startsWith(month)).map(d=>({start:d,end:d,label:String(+d.slice(-2))}));
+    }
+    function periodStart(day,unit){
+        if(unit==="月")return day.slice(0,7)+"-01";
+        if(unit==="周")return shift(day,0,-((new Date(day).getUTCDay()+6)%7));
+        return day;
+    }
+    return {parseDate, parseTime, shift, addMinutes, cells, periods, periodStart, pad};
 })();
 if(typeof module!=="undefined") module.exports=LabDates;

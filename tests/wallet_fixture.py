@@ -23,8 +23,9 @@ if __name__ == "__main__":
             cache = source.parent / ".market-cache"
         else:
             for day in range(1, 26):
+                date = {1: "2023-12-31", 2: "2024-01-31"}.get(day, f"2024-02-{day:02}")
                 store.save_trade(Inputs(
-                    "BTCUSDT.P", "做多", "回调挂单", f"2024-01-{day:02}T00:00:00+00:00",
-                    f"2024-01-{day:02}T01:00:00+00:00", "100", "102", "99", "102", "5"))
+                    "BTCUSDT.P", "做多", "回调挂单", f"{date}T00:00:00+00:00",
+                    f"{date}T01:00:00+00:00", "100", "102", "99", "102", "5"))
         with local_server(data, cache) as url:
             run(["node", "tests/wallet_ui.cjs", url, *sys.argv[2:]], check=True)

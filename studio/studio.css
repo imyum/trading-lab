@@ -51,6 +51,18 @@ header small{display:block;margin-top:3px}
 .kpi:first-child{background:linear-gradient(118deg,color-mix(in srgb,var(--green) 10%,var(--card)),var(--card));border-color:color-mix(in srgb,var(--green) 27%,var(--border))}
 .kpi[data-act]:hover,.story:hover,.shot:hover{border-color:var(--green)}
 .kpi svg.spark{width:31%;height:35px;position:absolute;right:15px;top:26px}
+.kpis.trade-summary{grid-template-columns:repeat(5,minmax(0,1fr))}
+.trade-summary .kpi{padding:15px clamp(11px,1.15vw,19px);overflow-wrap:anywhere}
+.trade-summary .kpi b{font-size:clamp(21px,1.9vw,32px)}
+.trade-summary .balance-tile{display:block;text-align:left;white-space:normal;font:inherit}
+.balance-tile b{color:var(--green)}
+.trade-summary .kpi svg.spark{width:26%;height:20px;top:14px;right:15px}
+.home-panels{grid-template-columns:repeat(3,minmax(0,1fr))}
+.home-panels>.card:first-child{grid-column:span 2}
+.win-rate{margin:8px 0 6px}
+.info{display:inline-grid;place-items:center;height:16px;width:16px;font:bold 12px Georgia;border:1px solid;border-radius:50%;cursor:help;margin-left:3px}
+.info:hover,.info:focus{color:var(--ink)}
+#tip{max-width:min(375px,90vw)}
 .segments{gap:2px;padding:3px;background:var(--bg);border-radius:8px}
 .segments button,.chip{padding:5px 10px;background:none;border-color:transparent;font-size:12px;color:var(--muted);border-radius:6px}
 .segments button:hover,.chip:hover{color:var(--ink)}
@@ -87,8 +99,34 @@ dialog>.between:first-child{position:sticky;top:-22px;padding:12px 0;margin-bott
 .heat,.calendar{display:grid;gap:5px}.calendar{grid-template-columns:repeat(7,minmax(0,1fr))}
 .heat>*{display:grid;place-items:center;text-align:center;min-height:38px;border-radius:6px;font-size:12px;padding:3px 0}
 .heat [data-act]:hover,.calendar [data-act]:hover,.chosen{outline:1px solid var(--green)}
-.calendar>*{min-width:0}.calendar article{min-height:84px;border-radius:8px;padding:8px;background:var(--inner)}
-.calendar strong{display:block;font-size:15px}
+.calendar{gap:7px;margin-bottom:14px}
+.calendar>*{min-width:0}
+.calendar-controls #calendarPeriod{min-width:76px}
+.calendar-controls #month{min-width:124px}
+.calendar .period{display:grid;grid-template-columns:1fr auto;grid-template-rows:auto 1fr auto;gap:3px;align-items:start;justify-items:start;text-align:left;min-height:88px;padding:8px;border-radius:9px;white-space:normal;font-variant-numeric:tabular-nums}
+.period-label{font-weight:600}
+.period strong,.period-rate{grid-column:1/-1;align-self:end;overflow-wrap:anywhere}
+.period strong{font-size:clamp(12px,1vw,16px)}
+.period-rate{font-size:12px;grid-column:1}
+.period-r{grid-column:2;justify-self:end;align-self:end;font-weight:600}
+.calendar.by-day.overview{grid-template-columns:repeat(auto-fill,minmax(152px,1fr))}
+.overview .period-label{font-size:12px}
+.calendar.by-month{grid-template-columns:repeat(3,minmax(0,1fr))}
+.by-month .period{min-height:104px;padding:12px 14px}
+.by-month strong,.by-week strong{font-size:17px}
+.calendar.by-week{grid-template-columns:1fr}
+.by-week .period{grid-template-columns:1.55fr .65fr 1fr .8fr .7fr;grid-template-rows:auto;align-items:center;min-height:62px;padding:10px 15px}
+.by-week.overview .period{grid-template-columns:2fr .6fr 1fr 1fr .7fr}
+.by-week strong,.by-week .period-rate,.by-week .period-r{grid-column:auto;align-self:center;justify-self:end}
+.by-week .period-rate{font-size:14px}
+@media(max-width:1250px){
+    .by-day .period-rate,.by-day .period-r{font-size:11px}
+    .by-month .period{padding:9px}
+    .by-week .period{padding-inline:9px}
+    .by-week .period strong{font-size:14px}
+}
+.calendar .chosen{border-color:var(--green)}
+@media(max-width:1220px){.calendar.by-day{gap:4px}.by-day .period{padding:6px}.by-day .period small{font-size:11px}}
 .full{grid-column:1/-1}
 #zoom{width:98vw;height:96vh}#photo{height:calc(100% - 65px);overflow:auto;cursor:grab;text-align:center}#photo img{max-width:100%;max-height:100%}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}

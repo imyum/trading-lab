@@ -5,13 +5,13 @@ const tierName=n=>"第 "+String(n).padStart(2,"0")+" 档";
 const units=v=>fmt(+v)+" U";
 let cashFilter="全部流水";
 
-function walletSummary(full=false){
+function walletSummary(){
     const w=db.wallet, next=w.rows[w.tier], lower=w.rows[w.tier-1][2];
     const metric=(label,value)=>'<div><small>'+label+'</small><b>'+value+'</b></div>';
     return '<div class="wallet-summary">'+metric("钱包余额 · USDT",fmt(+w.balance))+
         metric("当前档位",tierName(w.tier))+metric("下一笔风险",units(w.risk))+
-        (full?metric("升档线",next?units(next[0]):"已封顶")+metric("降档线",lower?units(lower):"最低档"):"")+
-        (full?btn("风险阶梯",ladderDialog,"","settings"):btn("钱包记录",()=>go("wallet"),"flat","arrow"))+"</div>";
+        metric("升档线",next?units(next[0]):"已封顶")+metric("降档线",lower?units(lower):"最低档")+
+        btn("风险阶梯",ladderDialog,"","settings")+"</div>";
 }
 
 function walletPage(){
@@ -27,7 +27,7 @@ function walletPage(){
             e.kind==="opening"?fmt(+e.amount):num(+e.amount),'<strong>'+fmt(+e.balance)+'</strong>',
             x?'#'+x.serial+'　'+esc(x.symbol)+' ↗':esc(e.note||"—")],x?()=>detail(x,[x]):undefined);
     }).join("");
-    return walletSummary(true)+card("余额曲线",chart([{name:"余额",color:"var(--green)",a:points}],
+    return walletSummary()+card("余额曲线",chart([{name:"余额",color:"var(--green)",a:points}],
         {width:1060,height:258,wallet:true}),'<small>期初 '+units(w.initial)+'　·　按流水顺序　·　USDT</small>')+
         card("钱包流水　<small>"+rows.length+" 条</small>",body?table(["序号","时间","类型","变动 (U)","余额 (U)","订单 / 备注"],body):empty("暂无对应流水"),
             segments(Object.keys(choices),cashFilter,v=>{cashFilter=v;draw();}));

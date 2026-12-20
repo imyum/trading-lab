@@ -33,3 +33,20 @@ test("The 6-week grid starts on Monday and includes adjacent dates",()=>{
     assert.equal(a[4],"2021-01-01");
     assert.equal(a.at(-1),"2021-02-07");
 });
+
+test("Calendar periods include leap days and whole Monday to Sunday weeks",()=>{
+    const {periods,periodStart}=require("../studio/dates.js");
+    assert.equal(periodStart("2025-01-05","周"),"2024-12-30");
+    assert.equal(periodStart("2024-12-30","周"),"2024-12-30");
+    assert.equal(periodStart("2025-01-06","周"),"2025-01-06");
+    assert.equal(periodStart("2024-02-29","月"),"2024-02-01");
+    assert.equal(periodStart("2024-02-29","日"),"2024-02-29");
+    assert.equal(periods("2024-02","日").length,29);
+    assert.equal(periods("2024-02","月")[1].end,"2024-02-29");
+    assert.equal(periods("2024-02","月").at(-1).end,"2024-12-31");
+    const weeks=periods("2025-01","周");
+    assert.equal(weeks[0].start,"2024-12-30");
+    assert.equal(weeks[0].end,"2025-01-05");
+    assert.equal(weeks.at(-1).end,"2025-02-02");
+    assert.equal(periods("2021-02","周").length,4);
+});

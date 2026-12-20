@@ -85,3 +85,24 @@ test("Holding minutes use only matched trades with equal weights, including same
     assert.equal(stats([{valid:true,r:0,exc:{match:true,minutes:0}}]).avgHold,0);
     assert.equal(stats([sample[2]]).avgHold,null);
 });
+
+test("Habit bars use the current trade's win rate and only earlier closed outcomes",()=>{
+    const rows=[1,2,0,-1].map((r,i)=>({...row(i,i*10,i*10+5,r),status:r>0?"盈利":r<0?"亏损":"保本"}));
+    simulate(rows,{},true);
+    const afterWin=split(rows,"前笔结果").find(g=>g.name==="盈利");
+    assert.deepEqual(afterWin.rows.map(x=>x.id),["1","2"]);
+    assert.equal(afterWin.wr,.5);
+    assert.equal(split(rows,"距前次平仓").find(g=>g.n===3).wr,1/3);
+    assert.equal(split(rows,"当日第几笔").find(g=>g.name==="第 2 笔").wr,1);
+});
+
+test("Calendar percentage uses prior account close, even for filtered samples",()=>{
+    const {calendarTotals}=require("../studio/analytics.js");
+    const rows=[{close:"2025-02-01",net:10,r:2},{close:"2025-02-02",net:-20,r:-2}];
+    const balances={"2025-02-01":"400","2025-02-02":"410"};
+    const month=calendarTotals(rows,balances,"2025-02-01");
+    assert.equal(month.rate,-2.5);
+    assert.equal(month.r,0);
+    assert.equal(calendarTotals(rows.slice(0,1),balances,"2025-02-01").rate,2.5);
+    assert.equal(calendarTotals(rows,{"2025-02-01":"0"},"2025-02-01").rate,null);
+});

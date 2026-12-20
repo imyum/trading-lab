@@ -1,6 +1,6 @@
 """Per-library simulated wallet. The CSV remains authoritative for order P&L."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, localcontext
 from hashlib import sha256
 import json
@@ -59,6 +59,41 @@ def adjust(rows, index, balance, kind):
 
 def dump(obj):
     return json.dumps(obj, default=str, ensure_ascii=False).encode()
+
+
+def previous_closes(entries, tz):
+    """Full-account balances at the start of trading days, Monday weeks and months."""
+    with localcontext() as ctx:
+        ctx.prec = 160
+        balance = entries[0]["balance"]
+        changes = {}
+        starts = set()
+        last_close = None
+        pending = []
+        for event in entries[1:]:
+            day = datetime.fromisoformat(event["time"]).astimezone(tz).date()
+            if event["kind"] != "trade":
+                pending.append((day, event["amount"]))
+                continue
+            # A transfer during historical replay may have a wall-clock date
+            # later than the next simulated trade. Anchor it to the replay boundary.
+            for when, amount in pending:
+                if when > day:
+                    if last_close is None:
+                        balance += amount
+                        continue
+                    when = last_close
+                changes[when] = changes.get(when, Decimal(0)) + amount
+            pending.clear()
+            starts.update((day, day - timedelta(days=day.weekday()), day.replace(day=1)))
+            last_close = day if last_close is None else max(last_close, day)
+            changes[day] = changes.get(day, Decimal(0)) + event["amount"]
+        result = {}
+        for day in sorted(starts | changes.keys()):
+            if day in starts:
+                result[day.isoformat()] = balance
+            balance += changes.get(day, 0)
+        return result
 
 
 class Wallet:

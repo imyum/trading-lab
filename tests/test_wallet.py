@@ -1,5 +1,6 @@
 from dataclasses import asdict
 from decimal import Decimal as D
+from datetime import timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ import unittest
 
 from modules.orders import Inputs
 from modules.server import Journal
-from modules.wallet import DEFAULT, ladder, adjust, Wallet
+from modules.wallet import DEFAULT, ladder, adjust, Wallet, previous_closes
 
 
 class WalletTests(unittest.TestCase):
@@ -35,6 +36,26 @@ class WalletTests(unittest.TestCase):
             body.update(id=original.id, revision=original.updated_at)
         uid = self.j.update("save", body)["id"]
         return next(t for t in self.j.store.list_trades() if t.id == uid)
+
+    def test_calendar_balances_use_local_days_and_carry_over_gaps(self):
+        entries = [dict(kind="opening", balance=D(300)),
+                   dict(kind="trade", time="2025-01-31T15:59:00Z", amount=D(50)),
+                   dict(kind="trade", time="2025-01-31T16:00:00Z", amount=D(-10)),
+                   dict(kind="deposit", time="2025-02-04T01:00:00Z", amount=D(100)),
+                   dict(kind="trade", time="2025-02-06T00:00:00Z", amount=D(25))]
+        base = previous_closes(entries, timezone(timedelta(hours=8)))
+        self.assertEqual(base["2025-01-31"], 300)
+        self.assertEqual(base["2025-02-01"], 350)
+        self.assertEqual(base["2025-02-03"], 340)
+        self.assertEqual(base["2025-02-06"], 440)
+
+    def test_withdrawal_during_replay_affects_next_day_not_earlier_days(self):
+        self.save(1)
+        self.change("withdraw", amount=50)
+        self.save(3, "99")
+        base = self.wallet()["previousCloses"]
+        self.assertEqual(base["2021-01-01"], 300)
+        self.assertEqual(base["2021-01-03"], 270)
 
     def test_switches(self):
         k, rows = 0, ladder(DEFAULT)

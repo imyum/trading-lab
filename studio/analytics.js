@@ -41,6 +41,10 @@ function curve(rows,field="r"){
     episodes.sort((a,b)=>b.depth-a.depth);
     return {points,episodes,dd:points.length>1?(episodes[0]?.depth??0):null};
 }
+function calendarTotals(trades,balances,start){
+    const net=total(trades,x=>x.net),base=Number(balances[start]);
+    return {trades,net,r:total(trades,x=>x.r),base,rate:base>0&&trades.length?net/base*100:null};
+}
 function holding(rows){
     const sample=rows.filter(x=>x.valid&&x.exc?.match&&Number.isFinite(x.exc.minutes));
     const times=sample.map(x=>x.exc.minutes);
@@ -179,4 +183,4 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={holding,stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={calendarTotals,holding,stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};
