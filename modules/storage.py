@@ -11,6 +11,7 @@ import os
 from pathlib import Path, PurePosixPath
 import tempfile
 from threading import RLock
+from typing import Callable
 from uuid import UUID, uuid4
 
 from PIL import Image, ImageOps
@@ -190,7 +191,7 @@ class Storage:
 
     def save_trade(
         self, data: Inputs, *, original: Trade | None = None, removed: tuple[str, ...] = (),
-        images: tuple[bytes, ...] = (),
+        images: tuple[bytes, ...] = (), before_create: Callable[[str], None] | None = None,
     ) -> Trade:
         _, errors = parse_inputs(data)
         if errors:
@@ -225,6 +226,8 @@ class Storage:
                     trades[index] = trade
                 else:
                     trades.append(trade)
+                    if before_create:
+                        before_create(trade.id)
                 self._write_trades(trades)
             except OSError:
                 for name in new_files:

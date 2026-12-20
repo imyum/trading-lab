@@ -74,3 +74,14 @@ test("Drawdown uses close order and grouped tags overlap only across groups",()=
     assert.equal(split(a,"标签").length,2);
     assert.equal(split(a,"标签")[0].n,4);
 });
+
+test("Holding minutes use only matched trades with equal weights, including same-minute exits",()=>{
+    const sample=[10,30,null].map((minutes,i)=>({...a[i],valid:true,risk:i?10:5,exc:{match:minutes!=null,minutes}}));
+    const s=stats(sample);
+    assert.equal(s.avgHold,20);
+    assert.equal(s.midHold,20);
+    assert.equal(s.sumHold,40);
+    assert.equal(s.holdN,2);
+    assert.equal(stats([{valid:true,r:0,exc:{match:true,minutes:0}}]).avgHold,0);
+    assert.equal(stats([sample[2]]).avgHold,null);
+});

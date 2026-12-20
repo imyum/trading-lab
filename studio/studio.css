@@ -162,3 +162,30 @@ tl-choice,tl-date,.tl-field{display:block;min-width:0;color:var(--ink);font-size
 .tl-pop input:focus{outline:1px solid var(--green)}
 .tl-stamp input{cursor:pointer}
 .tl-stamp input:focus{cursor:text}
+
+/* Account, duration summaries and order navigation */
+.wallet-summary,.hold-summary,.pager{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px}
+.wallet-summary,.hold-summary{border:1px solid var(--border);background:var(--card);border-radius:13px;padding:14px 20px}
+.wallet-summary{background:linear-gradient(110deg,color-mix(in srgb,var(--green) 9%,var(--card)),var(--card) 55%);justify-content:space-between}
+.wallet-summary b{display:block;font-size:18px;font-weight:600}
+.wallet-summary>div:first-child b{color:var(--green);font-size:25px;line-height:1.3}
+.hold-summary{font-size:13px;color:var(--muted);gap:6px 24px}
+.hold-summary b,.hold-summary strong{color:var(--ink)}
+.hold-summary small{margin-left:auto}
+.hold-summary[data-act]:hover{border-color:var(--green)}
+.card .hold-summary,dialog .hold-summary{margin-bottom:12px;padding:9px 12px;background:var(--inner)}
+.pager{gap:6px;margin-bottom:12px;justify-content:flex-end}
+.pager>small:first-child{margin-right:auto}
+.pager input,.pager select{width:auto;padding:4px 6px;font-size:13px}
+.pager input{width:66px;text-align:center}
+.ledger :is(td,th):first-child{position:sticky;left:0;background:var(--card);box-shadow:1px 0 var(--border);color:var(--blue)}
+.ledger td:first-child{z-index:1}
+.ledger th:first-child{z-index:2}
+.ladder .scroll{max-height:52vh}
+.ladder input{max-width:125px;min-width:72px;text-align:right;padding:5px 9px}
+.ladder td{padding-block:6px}
+input[readonly]{color:var(--green);background:var(--card);cursor:default}
+.stack[hidden]{display:none}
+.confirm-wallet p{overflow-wrap:anywhere}
+@media(max-height:900px){aside{padding-top:15px}.brand{padding-bottom:9px}aside button{padding-block:8px}aside footer{padding-top:12px}}
+@media(max-height:760px){aside button{padding-block:5px}.navtitle{padding-top:8px}}

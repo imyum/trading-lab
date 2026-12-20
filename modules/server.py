@@ -18,11 +18,13 @@ from .diary import Diary
 from .market import candles, required_days
 from .orders import Inputs, Rates, Settings, zone, parse_time
 from .storage import Storage, atomic_write
+from .wallet import Wallet
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = {"diary.js": ("diary.js", "text/javascript"), "diary.css": ("diary.css", "text/css"),
+STATIC = {"wallet.js": ("wallet.js", "text/javascript"),
+          "diary.js": ("diary.js", "text/javascript"), "diary.css": ("diary.css", "text/css"),
           "quill.js": ("quill.js", "text/javascript"), "quill.snow.css": ("quill.snow.css", "text/css"),
-          "": ("index.html", "text/html"), "studio.css": ("studio.css", "text/css"),
+          "studio.css": ("studio.css", "text/css"),
           "vue.runtime.global.prod.js": ("vue.runtime.global.prod.js", "text/javascript"),
           "pickers.js": ("pickers.js", "text/javascript"), "dates.js": ("dates.js", "text/javascript"),
           "analytics.js": ("analytics.js", "text/javascript"), "app.js": ("app.js", "text/javascript")}
@@ -32,8 +34,8 @@ def encode(obj):
     return json.dumps(obj, ensure_ascii=False, default=str).encode()
 
 
-def serialize(trade, tz):
-    result = calculate(trade)
+def serialize(trade, tz, result=None):
+    result = calculate(trade) if result is None else result
     raw = asdict(trade)
     for key in ("entry_time", "exit_time"):
         t = getattr(result, key)
@@ -66,13 +68,18 @@ class Journal:
         except (ValueError, OSError):
             return []
 
+    def preferences(self):
+        path = self.store.root / "studio-preferences.json"
+        return json.loads(path.read_text("utf8")) if path.exists() else {}
+
     def snapshot(self):
         with self.lock:
             settings = self.store.read_settings()
             trades = self.store.list_trades()
             tz = zone(settings.time_zone)
-            return dict(settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
-                        orders=[serialize(t, tz) for t in trades], reviews=self.reviews(),
+            wallet = Wallet(self.store.root, trades)
+            return dict(wallet=wallet.snapshot(), preferences=self.preferences(), settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
+                        orders=[serialize(t, tz, wallet.results[t.id]) for t in trades], reviews=self.reviews(),
                         days=required_days(trades), progress=self.progress, columns=self.read_columns())
 
     def market(self, sync=False):
@@ -97,6 +104,19 @@ class Journal:
         with self.lock:
             if action in ("diary-save", "diary-trash", "diary-photo"):
                 return self.diary.update(action, body)
+            if action == "preferences":
+                prefs = self.preferences()
+                if "light" in body:
+                    prefs["light"] = body["light"] is True
+                if "size" in body:
+                    if body["size"] not in (20, 50, 100):
+                        raise ValueError("无效分页大小")
+                    prefs["size"] = body["size"]
+                atomic_write(self.store.root / "studio-preferences.json", encode(prefs))
+                return prefs
+            if action in ("wallet", "wallet-preview"):
+                wallet = Wallet(self.store.root, self.store.list_trades())
+                return wallet.change(body, action == "wallet")
             if action == "columns":
                 keys = body["columns"]
                 if not isinstance(keys, list) or len(keys) > 100 or not all(
@@ -117,8 +137,9 @@ class Journal:
                 self.store.save_settings(Settings(rates, body["default_symbol"], body["time_zone"], body["currency"]))
                 return {}
             original = None
+            trades = self.store.list_trades()
+            wallet = Wallet(self.store.root, trades)
             if body.get("id"):
-                trades = self.store.list_trades()
                 original = trades[Storage._find(trades, body["id"], body["revision"])]
             if action == "delete" and original:
                 self.store.delete_trade(original)
@@ -126,6 +147,10 @@ class Journal:
             if action != "save":
                 raise ValueError("操作无效")
             raw = body["inputs"]
+            snapshot = wallet.snapshot()
+            if not original and body.get("walletRevision", snapshot["revision"]) != snapshot["revision"]:
+                raise ValueError("钱包已更新，请重新核对本笔风险")
+            raw["risk"] = original.inputs.risk if original else str(snapshot["risk"])
             tz = zone(self.store.read_settings().time_zone)
             for key in ("entry_time", "exit_time"):
                 if not raw[key]:
@@ -136,7 +161,8 @@ class Journal:
             raw["tags"] = tuple(dict.fromkeys(v.strip() for v in raw["tags"] if v.strip()))
             images = tuple(base64.b64decode(b, validate=True) for b in body["images"])
             saved = self.store.save_trade(Inputs(**raw), original=original,
-                                          removed=tuple(body["removed"]), images=images)
+                                          removed=tuple(body["removed"]), images=images,
+                                          before_create=lambda uid: wallet.remember(uid, snapshot))
             return {"id": saved.id}
 
 
@@ -170,6 +196,11 @@ class Handler(BaseHTTPRequestHandler):
                         or length < 1 or self.headers.get("Origin", server.origin) != server.origin):
                     raise ValueError("请求无效或附件总大小超过限制")
                 output = journal.update(path, json.loads(self.rfile.read(length)))
+            elif path == "":
+                html = (ROOT / "studio" / "index.html").read_bytes()
+                if journal.preferences().get("light"):
+                    html = html.replace(b"<html ", b'<html class="light" ', 1)
+                return self.send_data(html, "text/html; charset=utf-8")
             elif path in STATIC:
                 name, mime = STATIC[path]
                 return self.send_data((ROOT / "studio" / name).read_bytes(), mime + "; charset=utf-8")

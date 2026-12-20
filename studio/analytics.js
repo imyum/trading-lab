@@ -41,12 +41,18 @@ function curve(rows,field="r"){
     episodes.sort((a,b)=>b.depth-a.depth);
     return {points,episodes,dd:points.length>1?(episodes[0]?.depth??0):null};
 }
+function holding(rows){
+    const sample=rows.filter(x=>x.valid&&x.exc?.match&&Number.isFinite(x.exc.minutes));
+    const times=sample.map(x=>x.exc.minutes);
+    return {holdN:times.length,avgHold:mean(times),midHold:median(times),sumHold:times.length?total(times):null,
+        winHold:mean(sample.filter(x=>x.r>0),x=>x.exc.minutes),lossHold:mean(sample.filter(x=>x.r<0),x=>x.exc.minutes)};
+}
 function stats(a){
     const wins=a.filter(x=>x.r>0), losses=a.filter(x=>x.r<0);
     const pos=total(wins,x=>x.r),neg=-total(losses,x=>x.r);
     const path=curve(a);
     const aw=mean(wins,x=>x.r), al=mean(losses,x=>x.r);
-    return {n:a.length,w:wins.length,l:losses.length,wr:ratio(wins.length,a.length),
+    return {...holding(a),n:a.length,w:wins.length,l:losses.length,wr:ratio(wins.length,a.length),
         r:total(a,x=>x.r),avg:mean(a,x=>x.r),net:total(a,x=>x.net),mid:median(a.map(x=>x.r)),
         cost:total(a,x=>x.cost),gross:total(a,x=>x.grossR),aw,al,
         pf:neg?pos/neg:pos?Infinity:null, payoff:al && aw?aw/-al:null,...path};
@@ -173,4 +179,4 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={holding,stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};
