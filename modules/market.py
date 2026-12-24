@@ -8,11 +8,12 @@ from time import sleep
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .contracts import DEFAULT, instrument
+from .orders import parse_time
 from .storage import atomic_write
 
 MINUTE = 60_000
 DAY = 1440 * MINUTE
-SYMBOLS = {"BTCUSDT.P", "BTC-USDT-SWAP"}
 INSTRUMENT = "BTC-USDT-SWAP"
 ENDPOINT = "https://openapi.okx.com/api/v5/market/history-candles"
 
@@ -21,10 +22,10 @@ def minute(t):
     return int(t.timestamp() // 60) * MINUTE
 
 
-def pages(start, end):
+def pages(start, end, inst=INSTRUMENT):
     cursor = end
     while cursor > start:
-        query = urlencode(dict(instId=INSTRUMENT, bar="1m", after=cursor, limit=300))
+        query = urlencode(dict(instId=inst, bar="1m", after=cursor, limit=300))
         for retry in range(3):
             try:
                 request = Request(ENDPOINT + "?" + query, headers={"User-Agent": "TradingLab/2.0", "Accept": "application/json"})
@@ -62,18 +63,25 @@ def pages(start, end):
         sleep(.15)
 
 
-def required_days(trades):
-    from .calculations import calculate
+def required_days(trades, tz=timezone.utc, contracts=DEFAULT):
+    """Unique (instrument, local midnight in epoch ms), including pending orders."""
     days = set()
+    offset = int(tz.utcoffset(None).total_seconds()) * 1000
     for trade in trades:
-        if trade.inputs.symbol.upper() not in SYMBOLS:
+        inst = instrument(trade.inputs.symbol, contracts)
+        if not inst:
             continue
-        r = calculate(trade)
-        if not (r.counts_as_trade and r.entry_time and r.exit_time):
+        try:
+            start, end = map(parse_time, (trade.inputs.entry_time, trade.inputs.exit_time))
+        except ValueError:
             continue
-        start, end = minute(r.entry_time), minute(r.exit_time)
-        if end - start <= 7 * DAY:
-            days.update(range(start // DAY - 1, (end + 240 * MINUTE) // DAY + 1))
+        if not (start or end):
+            continue
+        a, b = minute(start or end), minute(end or start)
+        if b < a or b - a > 7 * DAY:
+            continue
+        for day in range((a + offset) // DAY, (b + offset) // DAY + 1):
+            days.add((inst, day * DAY - offset))
     return sorted(days)
 
 
@@ -84,13 +92,18 @@ def valid_candle(row, day):
             and 0 < row[3] <= min(row[1], row[4]) <= max(row[1], row[4]) <= row[2])
 
 
-def candles(cache: Path, days, sync=False, closing=None):
+def candles(cache: Path, days, sync=False, closing=None, inst=INSTRUMENT, window=None):
+    """Keep legacy UTC files, requesting only the slices needed for the local day."""
     results = []
-    today = int(datetime.now(timezone.utc).timestamp() // 86400)
+    now = minute(datetime.now(timezone.utc))
     for day in days:
-        if day > today:
+        start, end = day * DAY, (day + 1) * DAY
+        if window:
+            start, end = max(start, window[0]), min(end, window[1])
+        end = min(end, now)
+        if start >= end:
             continue
-        path = cache / f"{INSTRUMENT}-1m-{day}.json"
+        path = cache / f"{inst}-1m-{day}.json"
         try:
             rows = json.loads(path.read_text("utf-8")) if path.exists() else []
             if not isinstance(rows, list) or not all(valid_candle(r, day) for r in rows):
@@ -98,15 +111,17 @@ def candles(cache: Path, days, sync=False, closing=None):
             rows = sorted({r[0]: r for r in rows}.values())
         except (ValueError, OSError, OverflowError):
             rows = []
-        if sync and len(rows) < 1440:
+        available = {r[0] for r in rows}
+        missing = [t for t in range(start, end, MINUTE) if t not in available] if sync else []
+        if missing:
             cache.mkdir(parents=True, exist_ok=True)
             combined = {row[0]: row for row in rows}
-            for row in pages(day * DAY, (day + 1) * DAY):
+            for row in pages(missing[0], missing[-1] + MINUTE, inst):
                 if closing is not None and closing.is_set():
                     return results
                 combined[row[0]] = row
             rows = sorted(combined.values())
             atomic_write(path, json.dumps(rows, separators=(",", ":")).encode())
 
-        results.extend(rows)
+        results.extend(row for row in rows if start <= row[0] < end)
     return results

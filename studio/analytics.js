@@ -43,7 +43,23 @@ function curve(rows,field="r"){
 }
 function calendarTotals(trades,balances,start){
     const net=total(trades,x=>x.net),base=Number(balances[start]);
-    return {trades,net,r:total(trades,x=>x.r),base,rate:base>0&&trades.length?net/base*100:null};
+    return {trades,net,r:total(trades,x=>x.r),base,wr:ratio(trades.filter(x=>x.r>0).length,trades.length),rate:base>0&&trades.length?net/base*100:null};
+}
+// Daily realized returns, including zero-return calendar days between settlements.
+function annualSharpe(rows,balances){
+    const days=groups(rows.filter(x=>x.close),x=>x.close);
+    if(!days.size)return {days:0,value:null};
+    const dates=[...days.keys()].sort();
+    const n=1+(Date.parse(dates.at(-1))-Date.parse(dates[0]))/86400000;
+    const rates=dates.map(date=>calendarTotals(days.get(date),balances,date).rate);
+    if(days.size<2||!rates.every(Number.isFinite)||
+       (n===rates.length&&rates.every(r=>r===rates[0])))return {days:n,value:null};
+    const avg=total(rates)/n;
+    // Account for inactive dates without allocating an array for the entire span.
+    const sumSquares=total(rates,r=>(r-avg)**2)+(n-rates.length)*avg**2;
+    const sd=Math.sqrt(sumSquares/(n-1));
+    const value=avg/sd*Math.sqrt(365);
+    return {days:n,value:Number.isFinite(value)?value:null};
 }
 function holding(rows){
     const sample=rows.filter(x=>x.valid&&x.exc?.match&&Number.isFinite(x.exc.minutes));
@@ -137,7 +153,7 @@ function chronologyByCreation(a,b){return Date.parse(a.created_at)-Date.parse(b.
 
 const floorMin=t=>Math.floor(t/MIN)*MIN;
 function excursion(x,market){
-    if(!["BTCUSDT.P","BTC-USDT-SWAP"].includes(x.symbol.toUpperCase()))return {reason:"未关联此合约"};
+    if(x.instrument===null)return {reason:"未关联此合约"};
     if(x.start==null||x.end==null||!x.entry_price||x.end<x.start)return {reason:"时间或价格缺失"};
     const a=floorMin(x.start), b=floorMin(x.end);
     if(b-a>7*86400000)return {reason:"超过 7 天"};
@@ -183,4 +199,4 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={calendarTotals,holding,stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};

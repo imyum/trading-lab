@@ -24,11 +24,24 @@ const assert=require("node:assert/strict");
             assert.equal(cards[0],cards[2]);
         }
         await shot("home");
+        const sharpe=await el(".trade-summary .sharpe strong").innerText();
+        assert.match(sharpe,/^-?\d+\.\d\d$/);
+        await el(".sharpe").hover();
+        assert.match(await el("#tip").innerText(),/年化夏普比率.*自然日/);
+        await nav("订单管理");
+        assert.equal(await el(".trade-summary .sharpe strong").innerText(),sharpe);
         await el(".balance-tile").click();
         assert.equal(await el("h1").innerText(),"钱包记录");
         await nav("交易习惯");
         assert.equal(await el(".trio .card").filter({hasText:"本笔胜率"}).count(),3);
         await el(".trio").scrollIntoViewIfNeeded();
+        const habits=el(".trio .card");
+        assert.doesNotMatch(await habits.nth(0).innerText(),/首笔|缺失/);
+        assert.match(await habits.nth(1).innerText(),/第 1 笔/);
+        assert.doesNotMatch(await habits.nth(2).innerText(),/缺失/);
+        const counts=await habits.evaluateAll(cards=>cards.map(card=>Array.from(card.querySelectorAll(".line"))
+            .reduce((sum,line)=>sum+Number(line.innerText.match(/\/ (\d+) 笔/)[1]),0)));
+        assert.deepEqual(counts,[counts[1]-1,counts[1],counts[1]-1]);
         const rates=await el(".win-rate").evaluateAll(bars=>bars.map(b=>{
             const [w,n]=b.previousElementSibling.lastElementChild.innerText.match(/\d+/g).map(Number);
             return Math.abs(parseFloat(b.firstElementChild.style.width)-100*w/n);
@@ -73,10 +86,51 @@ const assert=require("node:assert/strict");
         assert.equal(await el("#page textarea").count(),0);
         const monthCount=JSON.parse(await el("#month").getAttribute("data-items")).length-1;
         await choose("month","总览");
-        const days=await el(".overview .period").count();
-        assert.equal(days,await el(".overview .period-r").count());
+        const days=await el(".overview button.period").count();
+        assert.equal(days,await el(".overview button.period .period-r").count());
+        const head=el(".calendar-weekdays");
+        assert.deepEqual(await head.locator("small").allTextContents(),["周一","周二","周三","周四","周五","周六","周日"]);
+        assert.equal(await el(".daily-overview section").count(),monthCount);
+        if(!process.argv[3]){
+            assert.deepEqual((await el(".daily-overview h3").allTextContents()).slice(0,3),
+                ["2021 年 1 月","2021 年 2 月","2023 年 1 月"]);
+            const january=el(".daily-overview section").first();
+            assert.equal(await january.locator("button.period").count(),4);
+            assert.deepEqual(await january.locator(".no-trades").evaluateAll(a=>a.map(e=>e.dataset.date)),
+                ["2021-01-02","2021-01-26","2021-01-27","2021-01-28"]);
+            const february=el(".daily-overview section").nth(1);
+            assert.deepEqual(await february.locator(".period").evaluateAll(a=>a.map(e=>e.dataset.date)),
+                ["2021-02-01","2021-02-02","2021-02-03","2021-02-04","2021-02-05","2021-02-06","2021-02-07",
+                 "2021-02-22","2021-02-23","2021-02-24","2021-02-25"]);
+            const zero=january.locator('[data-date="2021-01-27"]');
+            assert.deepEqual(await zero.locator(":scope > *").allTextContents(),["27","0 笔","0 U","0%","0 R"]);
+            assert.equal(await el(".daily-overview [data-date='2024-02-01']").count(),1);
+            const gaps=await el(".daily-overview section").evaluateAll(months=>
+                months.map(m=>m.querySelectorAll(".week-gap").length));
+            assert.deepEqual(gaps,[1,1,1,0,0,0]);
+            const divider=january.locator(".week-gap");
+            assert.equal(await divider.innerText(),"No Data");
+            assert.equal((await divider.boundingBox()).height,20);
+            assert.ok(Math.abs((await divider.boundingBox()).width-(await january.locator(".calendar").boundingBox()).width)<1);
+            assert.equal(await divider.evaluate(e=>e.previousElementSibling.dataset.date),"2021-01-03");
+            assert.equal(await divider.evaluate(e=>e.nextElementSibling.dataset.date),"2021-01-25");
+            assert.equal(days,35);
+        }
+        for(const width of [940,1100,1430]){
+            await p.setViewportSize({width,height:640});
+            const columns=await head.locator("small").evaluateAll(a=>a.map(e=>e.getBoundingClientRect().left));
+            const dates=await el(".overview .period").evaluateAll(a=>a.map(e=>[e.dataset.date,e.getBoundingClientRect().left]));
+            for(const [date,left] of dates)assert.equal(left,columns[(new Date(date).getUTCDay()+6)%7],date);
+        }
+        await head.evaluate(e=>window.scrollTo(0,e.getBoundingClientRect().top+window.scrollY+80));
+        if(!process.argv[3]){
+            assert.ok((await el(".daily-overview").boundingBox()).y<0);
+            assert.equal((await head.boundingBox()).y,0);
+        }
+        await p.evaluate(()=>window.scrollTo(0,0));
+        await p.setViewportSize({width:1430,height:920});
         await shot("all-days");
-        await el(".overview .period").first().click();
+        await el(".overview button.period").first().click();
         await el("#panel tbody tr").first().waitFor();
         await p.keyboard.press("Escape");
         await choose("calendarPeriod","周");

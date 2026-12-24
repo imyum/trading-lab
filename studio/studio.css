@@ -54,7 +54,12 @@ header small{display:block;margin-top:3px}
 .kpis.trade-summary{grid-template-columns:repeat(5,minmax(0,1fr))}
 .trade-summary .kpi{padding:15px clamp(11px,1.15vw,19px);overflow-wrap:anywhere}
 .trade-summary .kpi b{font-size:clamp(21px,1.9vw,32px)}
-.trade-summary .balance-tile{display:block;text-align:left;white-space:normal;font:inherit}
+.return-stats{display:flex;flex-wrap:wrap;gap:2px 10px;justify-content:space-between}
+.return-stats>span{white-space:nowrap}
+.return-stats .sharpe{cursor:help;text-decoration:underline dotted;text-underline-offset:4px}
+.sharpe strong,.sharpe:hover{color:var(--ink)}
+.trade-summary .kpi>small{display:block}
+.trade-summary .balance-tile{display:flex;gap:0;flex-direction:column;align-items:flex-start;justify-content:flex-start;text-align:left;white-space:normal;font:inherit}
 .balance-tile b{color:var(--green)}
 .trade-summary .kpi svg.spark{width:26%;height:20px;top:14px;right:15px}
 .home-panels{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -103,30 +108,110 @@ dialog>.between:first-child{position:sticky;top:-22px;padding:12px 0;margin-bott
 .calendar>*{min-width:0}
 .calendar-controls #calendarPeriod{min-width:76px}
 .calendar-controls #month{min-width:124px}
-.calendar .period{display:grid;grid-template-columns:1fr auto;grid-template-rows:auto 1fr auto;gap:3px;align-items:start;justify-items:start;text-align:left;min-height:88px;padding:8px;border-radius:9px;white-space:normal;font-variant-numeric:tabular-nums}
-.period-label{font-weight:600}
-.period strong,.period-rate{grid-column:1/-1;align-self:end;overflow-wrap:anywhere}
-.period strong{font-size:clamp(12px,1vw,16px)}
-.period-rate{font-size:12px;grid-column:1}
-.period-r{grid-column:2;justify-self:end;align-self:end;font-weight:600}
-.calendar.by-day.overview{grid-template-columns:repeat(auto-fill,minmax(152px,1fr))}
-.overview .period-label{font-size:12px}
-.calendar.by-month{grid-template-columns:repeat(3,minmax(0,1fr))}
-.by-month .period{min-height:104px;padding:12px 14px}
-.by-month strong,.by-week strong{font-size:17px}
-.calendar.by-week{grid-template-columns:1fr}
-.by-week .period{grid-template-columns:1.55fr .65fr 1fr .8fr .7fr;grid-template-rows:auto;align-items:center;min-height:62px;padding:10px 15px}
-.by-week.overview .period{grid-template-columns:2fr .6fr 1fr 1fr .7fr}
-.by-week strong,.by-week .period-rate,.by-week .period-r{grid-column:auto;align-self:center;justify-self:end}
-.by-week .period-rate{font-size:14px}
-@media(max-width:1250px){
-    .by-day .period-rate,.by-day .period-r{font-size:11px}
-    .by-month .period{padding:9px}
-    .by-week .period{padding-inline:9px}
-    .by-week .period strong{font-size:14px}
+.calendar .period{display:grid;position:relative;isolation:isolate;grid-template-columns:1fr auto 1fr;grid-template-rows:auto 1fr auto;gap:3px;align-items:start;justify-items:start;text-align:left;min-height:112px;padding:10px 11px;border-radius:9px;white-space:normal;font-variant-numeric:tabular-nums}
+.period-label{font-size:15px;font-weight:600;grid-column:1/-1;grid-row:1}
+.period-label+small{grid-row:1;grid-column:1/-1;margin:2px 0 0 29px}
+.period strong{grid-row:2;grid-column:1/-1;align-self:center;overflow-wrap:anywhere;font-size:clamp(14px,1.14vw,17px)}
+.period-rate,.period-win,.period-r{grid-row:3;font-size:12px;align-self:end;white-space:nowrap}
+.period-rate{grid-column:1}
+.period-win{grid-column:2;justify-self:center;color:color-mix(in srgb,var(--ink) 78%,var(--muted));font-weight:600}
+.period-r{grid-column:3;justify-self:end;font-weight:600}
+.no-close{grid-row:3;grid-column:1/-1;color:var(--muted);font-size:12px}
+.marks{position:absolute;right:4px;top:5px;display:flex;align-items:center;pointer-events:none;z-index:-1}
+.seal{width:clamp(54px,4.9vw,75px);height:auto;opacity:.66;overflow:visible}
+.marks.pair{right:3px;top:3px}
+.by-day .pair .seal{width:clamp(41px,3.55vw,55px)}
+.by-day .pair .seal:first-child{margin-top:-28px;margin-right:-7px}
+.by-day .pair .seal:last-child{margin-top:28px}
+@media(min-width:1231px) and (max-width:1510px){
+    .by-day .pair .seal{width:clamp(43px,3.35vw,50px)}
+    .by-day .pair .seal:first-child{margin-top:-37px;margin-right:-18px}
+    .by-day .pair .seal:last-child{margin-top:37px}
+    .by-day .period-label+small{margin-left:24px}
 }
+.by-day .has-cash strong{max-width:calc(100% - clamp(44px,4.5vw,70px))}
+.by-day .has-cash:has(.pair) strong{align-self:end;margin-bottom:5px;max-width:calc(100% - 43px)}
+.calendar-weekdays{position:sticky;top:0;z-index:1;background:var(--card);padding:9px 0;border-bottom:1px solid var(--border);margin-bottom:0}
+.calendar-weekdays small{font-weight:600;padding-left:8px}
+.daily-overview h3{display:flex;align-items:center;gap:12px;padding:12px 0 9px}
+.daily-overview h3::after{content:"";flex:1;height:1px;background:var(--border)}
+.daily-overview .period{scroll-margin-top:44px}
+.daily-overview .week-gap{grid-column:1/-1;display:flex;justify-content:center;align-items:center;gap:16px;height:20px;margin:-2px 0;letter-spacing:.4px}
+.week-gap::before,.week-gap::after{content:"";width:3px;height:3px;border-radius:50%;background:currentColor;box-shadow:-6px 0,6px 0;opacity:.75}
+.daily-overview .no-trades{color:var(--muted);font-size:13px;background:color-mix(in srgb,var(--inner) 55%,var(--card));border:1px solid var(--border)}
+.by-week.overview .period-label,.by-month.overview .period-label{font-size:12px}
+.calendar.by-month{grid-template-columns:repeat(3,minmax(0,1fr))}
+.by-month .period{min-height:148px;padding:12px 14px}
+.by-month .period-label+small{margin:25px 0 0}
+.by-month strong{align-self:end;margin-bottom:6px;font-size:18px}
+.by-month .marks{top:6px;right:7px}
+.by-month .seal{width:83px}
+.by-month .pair .seal{width:65px}
+.by-month .pair .seal:first-child{margin-right:-5px}
+.by-month .pair .seal:last-child{margin-top:22px}
+.by-month.overview .pair{top:21px}
+.calendar.by-week{grid-template-columns:1fr}
+.by-week .period{grid-template-columns:1fr 38px .38fr .27fr .24fr .22fr;grid-template-rows:auto;align-items:center;min-height:76px;padding:8px 14px;gap:6px}
+.by-week .period-label{font-size:14px}
+.by-week .period-label,.by-week .period-label+small,.by-week strong,.by-week .period-rate,.by-week .period-win,.by-week .period-r,.by-week .no-close{grid-column:auto;grid-row:1;align-self:center;margin:0;white-space:nowrap}
+.by-week .period-label~*:not(.no-close){justify-self:end}
+.by-week .marks{top:50%;transform:translateY(-50%);right:auto;left:19%;gap:2px}
+.by-week .seal{width:64px}
+.by-week .no-close{grid-column:3/-1;justify-self:end}
+.by-week.overview .marks{left:23%}
+.by-week.overview .period-label{font-size:12px}
 .calendar .chosen{border-color:var(--green)}
-@media(max-width:1220px){.calendar.by-day{gap:4px}.by-day .period{padding:6px}.by-day .period small{font-size:11px}}
+.contract-link{font-size:13px;color:var(--blue);text-decoration:none}
+.contract-link:hover{text-decoration:underline}
+#watchlistError:empty{display:none}
+#watchlistError{overflow-wrap:anywhere}
+.card:has(#watchlistStatus) .segments{max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+.card:has(#watchlistStatus) .segments button{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.card:has(#watchlistStatus) .pill{max-width:200px;white-space:normal;overflow-wrap:anywhere}
+#watchlistStatus:not(:empty){margin:12px 0;padding:10px 14px;background:var(--inner);border-radius:8px;font-size:13px;overflow-wrap:anywhere}
+.watchlist-result summary{font-size:13px;color:var(--green)}
+.watchlist-result p{margin-top:4px}
+@media(max-width:1440px){
+    .calendar .period{padding-inline:7px}
+    .by-day .period-rate,.by-day .period-win,.by-day .period-r{font-size:11px}
+    .by-week .seal{width:55px}
+    .by-week .period{grid-template-columns:1fr 34px 91px 63px 55px 51px}
+}
+@media(max-width:1230px){
+    .calendar.by-day{gap:4px}
+    .by-day .period{padding-inline:5px;column-gap:0}
+    .by-day .period-rate,.by-day .period-win,.by-day .period-r{font-size:10px}
+    .by-day .period-label+small{margin-left:23px;font-size:11px}
+    .by-day .marks{top:20px;right:2px}
+    .by-day .marks.pair{top:3px}
+    .by-day .pair .seal:first-child{margin-top:-40px;margin-right:-24px}
+    .by-day .pair .seal:last-child{margin-top:40px}
+    .by-day .has-cash strong{font-size:12px;max-width:calc(100% - 37px)}
+    .by-month .seal{width:66px}
+    .by-month .pair .seal{width:50px}
+    .by-month .pair{top:23px}
+    .by-month .period-rate,.by-month .period-win,.by-month .period-r{font-size:11px}
+    .by-week:not(.overview) .period{grid-template-columns:1fr auto 1fr;grid-template-rows:auto auto auto;min-height:100px;gap:2px}
+    .by-week:not(.overview) .period-label{grid-column:1/3}
+    .by-week:not(.overview) .period-label+small{grid-column:3}
+    .by-week:not(.overview) strong{grid-row:2;grid-column:1/-1;justify-self:start}
+    .by-week:not(.overview) :is(.period-rate,.period-r,.period-win,.no-close){grid-row:3}
+    .by-week:not(.overview) .period-rate{justify-self:start}
+    .by-week:not(.overview) .marks{left:45%}
+    .by-week.overview .marks{left:30%}
+}
+@media(max-width:1080px){
+    .calendar.by-day .period{min-height:117px}
+    .by-day .period-rate,.by-day .period-win,.by-day .period-r{font-size:9px;letter-spacing:-.3px}
+    .by-day .has-cash strong,.by-day .has-cash:has(.pair) strong{align-self:end;max-width:none;margin-bottom:0}
+    .by-day .has-cash .marks{top:3px}
+    .by-day .has-cash .seal{width:45px}
+    .by-day .has-cash .pair .seal{width:39px;margin:0}
+    .by-day .has-cash .pair{top:28px;right:50%;transform:translateX(50%)}
+    .by-month .period{grid-template-columns:1fr auto 1fr;column-gap:0}
+    .by-month:not(.overview) .period :is(.period-r,.period-rate,.period-win){font-size:9px}
+    .by-month:not(.overview) .pair .seal{width:42px}
+}
 .full{grid-column:1/-1}
 #zoom{width:98vw;height:96vh}#photo{height:calc(100% - 65px);overflow:auto;cursor:grab;text-align:center}#photo img{max-width:100%;max-height:100%}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -224,6 +309,9 @@ tl-choice,tl-date,.tl-field{display:block;min-width:0;color:var(--ink);font-size
 .ladder td{padding-block:6px}
 input[readonly]{color:var(--green);background:var(--card);cursor:default}
 .stack[hidden]{display:none}
+#imageReadout:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 12px}
+#imageReadout button[hidden]{display:none}
+#imageReadout button{padding:6px 10px;border-color:currentColor}
 .confirm-wallet p{overflow-wrap:anywhere}
 @media(max-height:900px){aside{padding-top:15px}.brand{padding-bottom:9px}aside button{padding-block:8px}aside footer{padding-top:12px}}
 @media(max-height:760px){aside button{padding-block:5px}.navtitle{padding-top:8px}}

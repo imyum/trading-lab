@@ -22,8 +22,10 @@ if __name__ == "__main__":
             copyfile(source / "order-columns.json", data / "order-columns.json")
             cache = source.parent / ".market-cache"
         else:
-            for day in range(1, 26):
-                date = {1: "2023-12-31", 2: "2024-01-31"}.get(day, f"2024-02-{day:02}")
+            dates = ["2021-01-01", "2021-01-03", "2021-01-25", "2021-01-29",
+                     "2021-02-01", "2021-02-25", "2023-01-01", "2023-01-12",
+                     "2023-12-31", "2024-01-31", *(f"2024-02-{day:02}" for day in range(1, 26))]
+            for date in dates:
                 store.save_trade(Inputs(
                     "BTCUSDT.P", "做多", "回调挂单", f"{date}T00:00:00+00:00",
                     f"{date}T01:00:00+00:00", "100", "102", "99", "102", "5"))

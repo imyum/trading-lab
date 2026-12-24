@@ -14,16 +14,20 @@ function walletSummary(){
         btn("风险阶梯",ladderDialog,"","settings")+"</div>";
 }
 
+function walletTime(e){
+    if(!e.time)return e.kind==="opening"?"建账":"期初";
+    const time=local(Date.parse(e.time));
+    return e.timing==="before"?time.slice(0,10)+" 首笔平仓前":time+(e.timing==="after"?" 平仓后":"");
+}
 function walletPage(){
     const w=db.wallet,orders=new Map(all.map(x=>[x.id,x]));
-    const time=e=>e.time?local(Date.parse(e.time)):"期初";
     const points=w.entries.map((e,i)=>({y:+e.balance,label:i?String(i):"期初",
-        tip:time(e)+"\n余额  "+units(e.balance)}));
+        tip:walletTime(e)+"\n余额  "+units(e.balance)}));
     const choices={"全部流水":null,"交易结算":"trade","充值记录":"deposit","出金记录":"withdraw","期初":"opening"};
     const rows=w.entries.map((e,i)=>({...e,i})).reverse().filter(e=>!choices[cashFilter]||choices[cashFilter]===e.kind);
     const body=rows.map(e=>{
         const x=orders.get(e.id);
-        return tr([e.i, e.time?time(e):"建账",pill(cashTypes[e.kind],e.kind==="trade"?"":"blue"),
+        return tr([e.i, walletTime(e),pill(cashTypes[e.kind],e.kind==="trade"?"":"blue"),
             e.kind==="opening"?fmt(+e.amount):num(+e.amount),'<strong>'+fmt(+e.balance)+'</strong>',
             x?'#'+x.serial+'　'+esc(x.symbol)+' ↗':esc(e.note||"—")],x?()=>detail(x,[x]):undefined);
     }).join("");
@@ -34,8 +38,10 @@ function walletPage(){
 }
 
 function transferDialog(kind){
+    const last=db.wallet.entries.findLast(e=>e.kind==="trade");
     modal(cashTypes[kind],()=>grid("stack",
         row("<h3>当前余额　"+units(db.wallet.balance)+"</h3>",pill("仅本地模拟","blue")),
+        line("回测归属",last?walletTime(last)+" 平仓后":"期初 · 首笔平仓前"),
         field("金额 (USDT)",inp("amount","","text",'inputmode="decimal" placeholder="输入正金额"')),
         field("备注（可选）",inp("cashNote","","text",'maxlength="300"')),
         row(btn("取消",()=>panel.close()),btn("预览变动",ev=>previewChange(ev,{kind,amount:val("amount"),note:val("cashNote")}),"primary"))));

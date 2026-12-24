@@ -1,7 +1,15 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Trading Lab · 交易研究室</title><link rel="stylesheet" href="quill.snow.css"><link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="diary.css"></head>
-<body><aside></aside><main><header></header><section id="page">正在读取本地订单…</section></main>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<filter id="ink" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency=".29 .38" numOctaves="3" seed="29" result="noise"/>
+<feDisplacementMap in="SourceGraphic" in2="noise" scale="1.6" xChannelSelector="R" yChannelSelector="G" result="rough"/>
+<feColorMatrix in="noise" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 5 0 0 0 -1.26" result="wear"/>
+<feComposite in="rough" in2="wear" operator="in"/></filter>
+</defs></svg>
+<aside></aside><main><header></header><section id="page">正在读取本地订单…</section></main>
 <dialog id="panel"></dialog><dialog id="zoom"></dialog><div id="toast"></div><div id="tip"></div>
 <script src="vue.runtime.global.prod.js"></script><script src="dates.js"></script><script src="pickers.js"></script>
-<script src="analytics.js"></script><script src="quill.js"></script><script src="diary.js"></script><script src="wallet.js"></script><script src="app.js"></script></body></html>
+<script src="analytics.js"></script><script src="quill.js"></script><script src="diary.js"></script><script src="wallet.js"></script><script src="trade-image.js"></script><script src="app.js"></script></body></html>

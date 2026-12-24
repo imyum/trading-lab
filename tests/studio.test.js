@@ -1,6 +1,6 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {stats,split,compareGroups,simulate,excursion,aggregate}=require("../studio/analytics.js");
+const {annualSharpe,stats,split,compareGroups,simulate,excursion,aggregate}=require("../studio/analytics.js");
 const minute=60000;
 const trade={symbol:"BTCUSDT.P",start:0,end:4*minute,entry_price:100,exit_price:104,price_risk:2,
     grossR:2,direction:"做多",valid:true};
@@ -94,6 +94,28 @@ test("Habit bars use the current trade's win rate and only earlier closed outcom
     assert.equal(afterWin.wr,.5);
     assert.equal(split(rows,"距前次平仓").find(g=>g.n===3).wr,1/3);
     assert.equal(split(rows,"当日第几笔").find(g=>g.name==="第 2 笔").wr,1);
+});
+
+test("Annual Sharpe aggregates realized P&L by day against opening balances, including idle days",()=>{
+    const balances={"2021-02-09":1000,"2021-02-11":700};
+    const rows=[{close:"2021-02-09",net:15},{close:"2021-02-09",net:-5},
+        {close:"2021-02-11",net:14},{close:"",net:999}];
+    // 1%, 0%, 2% have mean and sample standard deviation of 1%.
+    const result=annualSharpe(rows,balances);
+    assert.equal(result.days,3);
+    assert.ok(Math.abs(result.value-Math.sqrt(365))<1e-10);
+    assert.equal(annualSharpe(rows.slice(0,2),balances).value,null);
+    assert.equal(annualSharpe(rows,{"2021-02-09":1000,"2021-02-11":0}).value,null);
+    assert.equal(annualSharpe(rows,{}).value,null);
+});
+
+test("Annual Sharpe handles negative, flat and unavailable returns",()=>{
+    const balances={"2021-01-31":1000,"2021-02-01":500};
+    const rows=[{close:"2021-02-01",net:-5},{close:"2021-01-31",net:-10}];
+    assert.equal(annualSharpe(rows,balances).value,null);
+    assert.deepEqual(annualSharpe([],balances),{days:0,value:null});
+    rows[0].net=0;
+    assert.ok(Math.abs(annualSharpe(rows,balances).value+Math.sqrt(365/2))<1e-10);
 });
 
 test("Calendar percentage uses prior account close, even for filtered samples",()=>{

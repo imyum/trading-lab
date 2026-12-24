@@ -40,6 +40,7 @@ class Settings:
     time_zone: str = "UTC+8"
     currency: str = "USDT"
     used_symbols: tuple[str, ...] = ()
+    default_after: str = ""
 
 
 @dataclass(frozen=True)

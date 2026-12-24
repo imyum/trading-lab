@@ -61,22 +61,23 @@ class Studio(unittest.TestCase):
                 self.assertEqual(read("image/" + original.screenshots[0]),
                                  store.screenshot_path(original.id, original.screenshots[0]).read_bytes())
                 self.assertTrue(read("thumb/" + original.screenshots[0]))
-                self.assertEqual(json.loads(read("market")), [])
+                self.assertEqual(json.loads(read("market"))["series"], {"BTC-USDT-SWAP": []})
                 with self.assertRaises(HTTPError) as rejected:
                     read("sync")
                 self.assertEqual(rejected.exception.code, 405)
                 self.assertIn("POST", json.load(rejected.exception)["error"])
-                def fixture(start, end):
+                def fixture(start, end, inst):
+                    self.assertEqual(inst, "BTC-USDT-SWAP")
                     return [[start, 111, 115, 109, 112]]
                 with patch("modules.market.pages", fixture):
                     bars = post("sync")
-                self.assertEqual(len(bars), len(snap["days"]))
+                self.assertEqual(len(bars["series"]["BTC-USDT-SWAP"]), 2)  # UTC+8 spans two UTC files
                 self.assertEqual(json.loads(read("market")), bars)
                 self.assertEqual(json.loads(read("progress")), "")
                 with patch("modules.market.pages", side_effect=OSError("offline")):
-                    with self.assertRaises(HTTPError) as failure:
-                        post("sync")
-                self.assertEqual(json.load(failure.exception)["error"], "offline")
+                    failure = post("sync")
+                self.assertIn("offline", failure["errors"][0])
+                self.assertEqual(failure["series"], bars["series"])
                 self.assertEqual(json.loads(read("market")), bars)
                 self.assertEqual(json.loads(read("progress")), "")
                 post("journal", key=original.id, grade="A", note="review")

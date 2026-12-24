@@ -12,7 +12,7 @@ from modules.server import local_server
 from modules.storage import Storage
 
 
-def prices(start, end):
+def prices(start, end, inst):
     return [[t, 100, 105, 95, 101] for t in range(start, end, MINUTE)]
 
 

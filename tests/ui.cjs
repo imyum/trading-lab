@@ -21,7 +21,7 @@ const assert=require("node:assert/strict");
         const response=await request;
         assert.equal(response.request().method(),"POST");
         assert.equal(response.status(),200);
-        await el("#syncStatus").filter({hasText:"2,880"}).waitFor();
+        await el("#syncStatus").filter({hasText:"1,440"}).waitFor();
         const threshold=el("tr").filter({hasText:"≥ 2R"});
         const count=await threshold.locator("td").nth(2).innerText();
         assert.equal(count,"2");

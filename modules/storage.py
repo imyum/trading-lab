@@ -96,6 +96,7 @@ class Storage:
                 rates=_read_rates(raw["rates"]), default_symbol=raw["default_symbol"],
                 time_zone=raw["time_zone"], currency=raw["currency"],
                 used_symbols=_list_of_strings(raw.get("used_symbols", [])),
+                default_after=raw.get("default_after", ""),
             )
             check_settings(settings)
             return settings

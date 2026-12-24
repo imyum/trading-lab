@@ -57,6 +57,26 @@ class WalletTests(unittest.TestCase):
         self.assertEqual(base["2021-01-01"], 300)
         self.assertEqual(base["2021-01-03"], 270)
 
+    def test_transfers_use_replay_boundary_including_consecutive_and_trailing(self):
+        self.change("deposit", amount="20")
+        self.assertIsNone(self.wallet()["entries"][1]["time"])
+        first = self.save(9)
+        self.change("withdraw", amount="50")
+        self.change("deposit", amount="10")
+        entries = self.wallet()["entries"]
+        self.assertEqual(entries[1]["timing"], "before")
+        self.assertEqual(entries[1]["time"], entries[2]["time"])
+        self.assertEqual(entries[2]["id"], first.id)
+        for e in entries[3:]:
+            self.assertEqual(e["time"], entries[2]["time"])
+            self.assertEqual(e["timing"], "after")
+        self.save(11)
+        replay = self.wallet()
+        self.assertEqual(replay["previousCloses"]["2021-01-09"], 320)
+        self.assertEqual(replay["previousCloses"]["2021-01-11"], 300)
+        self.assertEqual(replay["entries"][3]["time"], entries[2]["time"])
+        self.assertEqual(replay["details"][first.id]["sequence"], 2)
+
     def test_switches(self):
         k, rows = 0, ladder(DEFAULT)
         for balance, risk in [(299, 5), (0, 5), (-5, 5), (D("499.999"), 5),

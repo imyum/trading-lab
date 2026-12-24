@@ -68,25 +68,13 @@ def previous_closes(entries, tz):
         balance = entries[0]["balance"]
         changes = {}
         starts = set()
-        last_close = None
-        pending = []
         for event in entries[1:]:
-            day = datetime.fromisoformat(event["time"]).astimezone(tz).date()
-            if event["kind"] != "trade":
-                pending.append((day, event["amount"]))
+            if event.get("timing") == "before":
+                # A transfer before the first settlement is part of the opening capital.
+                balance += event["amount"]
                 continue
-            # A transfer during historical replay may have a wall-clock date
-            # later than the next simulated trade. Anchor it to the replay boundary.
-            for when, amount in pending:
-                if when > day:
-                    if last_close is None:
-                        balance += amount
-                        continue
-                    when = last_close
-                changes[when] = changes.get(when, Decimal(0)) + amount
-            pending.clear()
+            day = datetime.fromisoformat(event["time"]).astimezone(tz).date()
             starts.update((day, day - timedelta(days=day.weekday()), day.replace(day=1)))
-            last_close = day if last_close is None else max(last_close, day)
             changes[day] = changes.get(day, Decimal(0)) + event["amount"]
         result = {}
         for day in sorted(starts | changes.keys()):
@@ -137,6 +125,7 @@ class Wallet:
         version = 1
         entries = [dict(kind="opening", amount=balance, balance=balance)]
         remaining = self.closed.copy()
+        last_close = None
         net = total_r = Decimal(0)
         details = {}
         # Trade-only totals always use global exit order. The wallet also honors
@@ -155,7 +144,11 @@ class Wallet:
                 index = adjust(rows, index, balance, "trade")
                 entries.append(dict(kind="trade", time=timestamp.isoformat(), id=uid,
                                     amount=pnl, balance=balance))
-                details[uid].update(balance=balance, afterTier=index+1)
+                if last_close is None:
+                    for cash in entries[1:-1]:
+                        cash["time"] = timestamp.isoformat()
+                last_close = timestamp.isoformat()
+                details[uid].update(balance=balance, afterTier=index+1, sequence=len(entries)-1)
             if not event:
                 break
             kind = event["kind"]
@@ -167,7 +160,10 @@ class Wallet:
             else:
                 amount = Decimal(event["amount"])
                 balance += amount
-                entries.append(dict(kind=kind, time=event["time"], note=event["note"],
+                # event["time"] is audit time. The sealed batches define replay order,
+                # including multiple transfers after the same settlement and legacy events.
+                entries.append(dict(kind=kind, time=last_close, timing="after" if last_close else "before",
+                                    note=event["note"],
                                     amount=amount, balance=balance))
             index = adjust(rows, index, balance, kind)
 
@@ -178,6 +174,8 @@ class Wallet:
             old = dict(tier=levels.get(risk), version=1)
             details.setdefault(t.id, {}).update(state["issued"].get(t.id, old))
         rev = sha256(dump([state, [(t.id, t.updated_at) for t in self.trades]])).hexdigest()
+        for i, entry in enumerate(entries):
+            entry["sequence"] = i
         return dict(initial=state["initial"], locked=state["locked"], balance=balance, tier=index+1,
                     risk=rows[index][1], rows=rows, version=version, entries=entries,
                     details=details, revision=rev)

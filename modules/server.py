@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -15,13 +16,16 @@ from PIL import Image
 
 from .calculations import calculate
 from .diary import Diary
-from .market import candles, required_days
+from .contracts import (base_code, change_contracts, fetch_watchlist, instrument,
+                        merge_watchlist, read_contracts, registry, watchlist_id, watchlist_url)
+from .market import DAY, candles, required_days
 from .orders import Inputs, Rates, Settings, zone, parse_time
 from .storage import Storage, atomic_write
 from .wallet import Wallet, previous_closes
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = {"wallet.js": ("wallet.js", "text/javascript"),
+          "trade-image.js": ("trade-image.js", "text/javascript"),
           "diary.js": ("diary.js", "text/javascript"), "diary.css": ("diary.css", "text/css"),
           "quill.js": ("quill.js", "text/javascript"), "quill.snow.css": ("quill.snow.css", "text/css"),
           "studio.css": ("studio.css", "text/css"),
@@ -55,6 +59,7 @@ class Journal:
         self.columns = data / "order-columns.json"
         self.lock = Lock()
         self.sync_lock = Lock()
+        self.watchlist_lock = Lock()
         self.closing = Event()
         self.progress = ""
 
@@ -80,32 +85,64 @@ class Journal:
             wallet = Wallet(self.store.root, trades)
             account = wallet.snapshot()
             account["previousCloses"] = previous_closes(account["entries"], tz)
-            return dict(wallet=account, preferences=self.preferences(), settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
-                        orders=[serialize(t, tz, wallet.results[t.id]) for t in trades], reviews=self.reviews(),
-                        days=required_days(trades), progress=self.progress, columns=self.read_columns())
+            contracts, _, list_id = registry(self.store.root)
+            return dict(contracts=contracts, watchlistUrl=watchlist_url(list_id) if list_id else "", wallet=account, preferences=self.preferences(), settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
+                        orders=[dict(serialize(t, tz, wallet.results[t.id]),
+                                     instrument=instrument(t.inputs.symbol, contracts)) for t in trades], reviews=self.reviews(),
+                        days=required_days(trades, tz, contracts), progress=self.progress, columns=self.read_columns())
 
     def market(self, sync=False):
-        days = required_days(self.store.list_trades())
-        if sync:
-            if not self.sync_lock.acquire(False):
-                raise ValueError("行情正在同步中")
-            try:
-                for i, day in enumerate(days):
-                    if self.closing.is_set():
-                        break
-                    self.progress = f"{i+1} / {len(days)} 天"
-                    candles(self.cache, [day], True, self.closing)
-            finally:
+        with self.lock:
+            tz = zone(self.store.read_settings().time_zone)
+            days = required_days(self.store.list_trades(), tz, read_contracts(self.store.root))
+        if sync and not self.sync_lock.acquire(False):
+            raise ValueError("行情正在同步中")
+        series, errors = {}, []
+        try:
+            for i, (inst, start) in enumerate(days):
+                if self.closing.is_set():
+                    break
+                label = f"{inst} {datetime.fromtimestamp(start / 1000, tz):%Y-%m-%d}"
+                if sync:
+                    self.progress = f"{i+1} / {len(days)} · {label}"
+                end = start + DAY
+                files = range(start // DAY, (end - 1) // DAY + 1)
+                try:
+                    rows = candles(self.cache, files, sync, self.closing, inst, (start, end))
+                except (OSError, ValueError, HTTPException) as exc:
+                    if not sync:
+                        raise
+                    errors.append(f"{label} · {exc}")
+                    rows = candles(self.cache, files, inst=inst, window=(start, end))
+                series.setdefault(inst, []).extend(rows)
+            return dict(series=series, errors=errors)
+        finally:
+            if sync:
                 self.progress = ""
                 self.sync_lock.release()
-        return candles(self.cache, days)
 
     def update(self, action, body):
+        if action == "sync-watchlist":
+            if not self.watchlist_lock.acquire(False):
+                raise ValueError("TradingView 自选表正在同步")
+            try:
+                list_id = watchlist_id(body["url"]) if "url" in body else registry(self.store.root)[2]
+                if list_id is None:
+                    raise ValueError("请先设置 TradingView 自选表分享链接")
+                incoming, skipped = fetch_watchlist(list_id)
+                # Orders may have been created while the public page was loading.
+                with self.lock:
+                    return merge_watchlist(self.store.root, self.store.list_trades(), incoming, skipped,
+                                           list_id, self.store.read_settings().default_symbol)
+            finally:
+                self.watchlist_lock.release()
         if action == "sync":
             return self.market(True)
         with self.lock:
             if action in ("diary-save", "diary-trash", "diary-photo"):
                 return self.diary.update(action, body)
+            if action == "contracts":
+                return change_contracts(self.store.root, body, self.store.list_trades(), self.store.read_settings().default_symbol)
             if action == "preferences":
                 prefs = self.preferences()
                 if "light" in body:
@@ -136,7 +173,15 @@ class Journal:
                 return items[key]
             if action == "settings":
                 rates = Rates(**{k: Decimal(str(v)) for k, v in body["rates"].items()})
-                self.store.save_settings(Settings(rates, body["default_symbol"], body["time_zone"], body["currency"]))
+                previous = self.store.read_settings()
+                symbol = body["default_symbol"]
+                after = previous.default_after
+                if symbol != previous.default_symbol:
+                    if base_code(symbol) not in read_contracts(self.store.root):
+                        raise ValueError("请选择合约管理中的默认标的")
+                    trades = self.store.list_trades()
+                    after = trades[-1].id if trades else ""
+                self.store.save_settings(Settings(rates, symbol, body["time_zone"], body["currency"], default_after=after))
                 return {}
             original = None
             trades = self.store.list_trades()
