@@ -11,7 +11,7 @@ td, th { text-align: start; padding: .5rem .65rem; border-bottom: 1px solid var(
 th { position: sticky; top: 0; z-index: 2; background: var(--st-secondary-background-color); }
 tr:last-child td { border-bottom: 0; }
 tr:hover td { background-color: var(--st-secondary-background-color); }
-td:nth-child(3), td:nth-child(4), td:nth-child(10), td:nth-child(11), td:nth-child(12) { text-align: end; }
+td:nth-child(3), td:nth-child(4), td:nth-child(10), td:nth-child(11), td:nth-child(12), td:nth-child(13) { text-align: end; }
 tr[data-status="盈利"] :is(td:nth-child(2), td:nth-child(3), td:nth-child(4)) { color: color-mix(in srgb, #15967f 72%, var(--st-text-color)); }
 tr[data-status="亏损"] :is(td:nth-child(2), td:nth-child(3), td:nth-child(4)) { color: color-mix(in srgb, #db4654 75%, var(--st-text-color)); }
 tr[data-status="挂单未成交"] td:nth-child(2) { color: color-mix(in srgb, #b27924 65%, var(--st-text-color)); }
@@ -29,6 +29,6 @@ button svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor;
 button:hover, button:focus-visible { border-color: currentColor; }
 button[data-action="delete"] { color: color-mix(in srgb, #db4654 75%, var(--st-text-color)); }
 th button { width: auto; height: auto; padding: .2rem; font: inherit; }
-.note-preview { display:block; max-width:14rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mistake-preview { display:block; max-width:14rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tag { display:inline-block; margin-right:.25rem; padding:.12rem .48rem; border-radius:1rem;
        background:color-mix(in srgb, #499d88 17%, transparent); }

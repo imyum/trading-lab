@@ -51,7 +51,7 @@ def orders(rows, tz, image_dialog, key="detail"):
         st.caption("此组暂无有效交易。")
         return
     st.subheader(f"逐笔核对 · {len(rows)} 笔")
-    st.caption("点击表头排序，选中一行展开成交价、标签、备注与截图。时间按当前时区显示。")
+    st.caption("点击表头排序，选中一行展开成交价、复盘记录与截图。时间按当前时区显示。")
     rows = sorted(rows, key=lambda row: (row[1].exit_time is not None, row[1].exit_time), reverse=True)
     records = [{
         "开仓": r.entry_time.astimezone(tz).strftime("%Y-%m-%d %H:%M") if r.entry_time else "—",
@@ -73,7 +73,8 @@ def orders(rows, tz, image_dialog, key="detail"):
                 f"入场 {d.entry_price}   止损 {d.stop_loss}   止盈 {d.take_profit or '—'}   平仓 {d.exit_price}")
         st.text(f"初始风险 {fmt(r.risk)}   手续费 {fmt(r.fees)}   滑点 {fmt(r.slippage)}   "
                 f"标签 {' · '.join(d.tags) or '无'}")
-        st.text(d.notes or "暂无备注")
+        st.text(f"执行评级　{d.grade or '未评'}　　失误类型　{d.mistake or '—'}")
+        st.text(d.note or "暂无复盘笔记")
         if trade.screenshots and st.button(f"查看截图（{len(trade.screenshots)}）", icon=":material/photo_library:", key=key+"-images"):
             image_dialog(st.session_state.store, trade, trade.screenshots)
 

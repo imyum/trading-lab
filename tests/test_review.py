@@ -63,8 +63,17 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(sum(map(len, result.values())), 3 if dimension == "标签" else 2)
         self.assertEqual(group_rows(rows, ("计划盈亏比",), UTC)[("2–3",)], rows[:1])
 
+    def test_review_multiselect_and_missing_values(self):
+        rows = [row("a", grade="A"), row("b", grade="B", mistake="自定义"),
+                row("c", grade="C", mistake="追价"), row("d", mistake="追价"), row("e")]
+        self.assertEqual(filter_rows(rows, Filters(grade=("",)), UTC), rows[3:])
+        self.assertEqual(filter_rows(rows, Filters(mistake=("",)), UTC), [rows[0], rows[-1]])
+        f = Filters(grade=("A", "B", ""), mistake=("追价", "自定义"))
+        self.assertEqual(filter_rows(rows, f, UTC), [rows[1], rows[3]])
+        self.assertEqual(filter_rows(rows, Filters(grade=("",), mistake=("",)), UTC), rows[-1:])
+
     def test_filters_dates_notes_and_tags(self):
-        rows = [row("x", tags=("A", "B"), notes="My Breakout"), row("y")]
+        rows = [row("x", tags=("A", "B"), note="My Breakout"), row("y")]
         self.assertEqual(filter_rows(rows, Filters(query="breakOUT", tags=("C", "B")), UTC), rows[:1])
         self.assertEqual(filter_rows(rows, Filters(untagged=True), UTC), rows[1:])
         since = Filters(start=date(2026, 1, 2))

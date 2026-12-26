@@ -1,7 +1,7 @@
 """A single ephemeral loopback server per desktop window."""
 import base64
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal
 from http.client import HTTPException
@@ -31,6 +31,7 @@ STATIC = {"wallet.js": ("wallet.js", "text/javascript"),
           "studio.css": ("studio.css", "text/css"),
           "vue.runtime.global.prod.js": ("vue.runtime.global.prod.js", "text/javascript"),
           "pickers.js": ("pickers.js", "text/javascript"), "dates.js": ("dates.js", "text/javascript"),
+          "optimizer.js": ("optimizer.js", "text/javascript"),
           "analytics.js": ("analytics.js", "text/javascript"), "app.js": ("app.js", "text/javascript")}
 
 
@@ -55,16 +56,12 @@ class Journal:
         self.store = Storage(data)
         self.cache = cache or data.parent / ".market-cache"
         self.diary = Diary(data / "diary")
-        self.notes = data / "review-v2.json"
         self.columns = data / "order-columns.json"
         self.lock = Lock()
         self.sync_lock = Lock()
         self.watchlist_lock = Lock()
         self.closing = Event()
         self.progress = ""
-
-    def reviews(self):
-        return json.loads(self.notes.read_text("utf-8")) if self.notes.exists() else {}
 
     def read_columns(self):
         try:
@@ -88,7 +85,7 @@ class Journal:
             contracts, _, list_id = registry(self.store.root)
             return dict(contracts=contracts, watchlistUrl=watchlist_url(list_id) if list_id else "", wallet=account, preferences=self.preferences(), settings=asdict(settings), version=(ROOT / "VERSION").read_text().strip(),
                         orders=[dict(serialize(t, tz, wallet.results[t.id]),
-                                     instrument=instrument(t.inputs.symbol, contracts)) for t in trades], reviews=self.reviews(),
+                                     instrument=instrument(t.inputs.symbol, contracts)) for t in trades],
                         days=required_days(trades, tz, contracts), progress=self.progress, columns=self.read_columns())
 
     def market(self, sync=False):
@@ -147,6 +144,8 @@ class Journal:
                 prefs = self.preferences()
                 if "light" in body:
                     prefs["light"] = body["light"] is True
+                if "sidebarCollapsed" in body:
+                    prefs["sidebarCollapsed"] = body["sidebarCollapsed"] is True
                 if "size" in body:
                     if body["size"] not in (20, 50, 100):
                         raise ValueError("无效分页大小")
@@ -163,14 +162,6 @@ class Journal:
                     raise ValueError("订单显示列无效")
                 atomic_write(self.columns, encode(keys))
                 return {}
-            if action == "journal":
-                items = self.reviews()
-                key = body["key"]
-                if items.get(key) != body.get("original"):
-                    raise ValueError("记录已更新，请刷新后再修改。")
-                items[key] = {k: str(body.get(k, "")) for k in ("note", "grade", "mistake", "next")}
-                atomic_write(self.notes, encode(items))
-                return items[key]
             if action == "settings":
                 rates = Rates(**{k: Decimal(str(v)) for k, v in body["rates"].items()})
                 previous = self.store.read_settings()
@@ -185,15 +176,23 @@ class Journal:
                 return {}
             original = None
             trades = self.store.list_trades()
-            wallet = Wallet(self.store.root, trades)
             if body.get("id"):
                 original = trades[Storage._find(trades, body["id"], body["revision"])]
+            if action in ("save", "journal"):
+                raw = body["inputs"]
+                raw["tags"] = tuple(dict.fromkeys(v.strip() for v in raw["tags"] if v.strip()))
+                if not all(isinstance(raw.get(k), str) for k in ("note", "grade", "mistake")):
+                    raise ValueError("复盘记录格式无效。")
+            if action == "journal" and original:
+                review = {k: raw[k] for k in ("tags", "note", "grade", "mistake")}
+                saved = self.store.save_trade(replace(original.inputs, **review), original=original)
+                return {"revision": saved.updated_at, "review": review}
+            wallet = Wallet(self.store.root, trades)
             if action == "delete" and original:
                 self.store.delete_trade(original)
                 return {}
             if action != "save":
                 raise ValueError("操作无效")
-            raw = body["inputs"]
             snapshot = wallet.snapshot()
             if not original and body.get("walletRevision", snapshot["revision"]) != snapshot["revision"]:
                 raise ValueError("钱包已更新，请重新核对本笔风险")
@@ -205,7 +204,6 @@ class Journal:
                 stamp = datetime.fromisoformat(raw[key]).replace(tzinfo=tz)
                 before = getattr(original.inputs, key) if original else ""
                 raw[key] = before if before and parse_time(before) == stamp else stamp.isoformat()
-            raw["tags"] = tuple(dict.fromkeys(v.strip() for v in raw["tags"] if v.strip()))
             images = tuple(base64.b64decode(b, validate=True) for b in body["images"])
             saved = self.store.save_trade(Inputs(**raw), original=original,
                                           removed=tuple(body["removed"]), images=images,
@@ -248,6 +246,8 @@ class Handler(BaseHTTPRequestHandler):
                 if journal.preferences().get("light"):
                     html = html.replace(b"<html ", b'<html class="light" ', 1)
                 return self.send_data(html, "text/html; charset=utf-8")
+            elif path == "trading-lab.ico":
+                return self.send_data((ROOT / "components" / path).read_bytes(), "image/x-icon")
             elif path in STATIC:
                 name, mime = STATIC[path]
                 return self.send_data((ROOT / "studio" / name).read_bytes(), mime + "; charset=utf-8")

@@ -78,18 +78,23 @@ function stats(a){
         pf:neg?pos/neg:pos?Infinity:null, payoff:al && aw?aw/-al:null,...path};
 }
 const bin=(x,edges,labels)=>x==null?"缺失":labels[edges.filter(v=>x>=v).length];
-function normalize(t,reviews){
+function normalize(t){
     const p=t.inputs,c=t.calc, valid=c.net_r!=null;
+    // Pending orders have a planned quantity but no executed entry value.
+    const entry=Number(p.entry_price);
+    const positionU=p.entry_status && c.quantity!=null && entry>0 && Number.isFinite(entry)
+        ? entry*c.quantity : c.entry_value??null;
     const start=t.entry_time_ms,end=t.exit_time_ms, day=t.entry_time.slice(0,10);
     return {...t,...p,...c,valid,start,end,day,close:t.exit_time.slice(0,10),openText:t.entry_time,endText:t.exit_time,
+        positionCoin:c.quantity,positionU,
         minutes:start!=null&&end!=null?(end-start)/MIN:null,
         r:c.net_r,net:c.net,grossR:valid?c.gross/c.risk:null,cost:valid?(c.fees+c.slippage)/c.risk:null,
-        review:reviews[t.id]||{},weekday:day?weekdays[new Date(day).getUTCDay()]:"缺失",hour:day?+t.entry_time.slice(11,13):null};
+        weekday:day?weekdays[new Date(day).getUTCDay()]:"缺失",hour:day?+t.entry_time.slice(11,13):null};
 }
 const dimensions={
     "入场方式":x=>x.entry_method,"交易方向":x=>x.direction,"出场原因":x=>x.exit_reason,
     "标签":x=>x.tags.length?x.tags:["无标签"],"标的":x=>x.symbol||"未填",
-    "执行评级":x=>x.review.grade||"未评","失误类型":x=>x.review.mistake||"未标注",
+    "执行评级":x=>x.grade||"未评","失误类型":x=>x.mistake||"未标注",
     "开仓星期":x=>x.weekday,"开仓小时":x=>x.hour==null?"缺失":x.hour+" 时",
     "开仓月份":x=>x.day.slice(0,7)||"缺失","平仓月份":x=>x.close.slice(0,7)||"缺失",
     "等待触价分钟":x=>bin(x.exc?.wait,[1,5,15,30,60],["同分钟","1–5","5–15","15–30","30–60","≥60"]),
@@ -97,7 +102,7 @@ const dimensions={
     "计划盈亏比":x=>bin(x.planned_rr,[1,2,3,4],["<1","1–2","2–3","3–4","≥4"]),
     "止损幅度":x=>bin(x.stop_ratio,[.005,.01,.02],["<0.5%","0.5–1%","1–2%","≥2%"]),
     "成本 R":x=>bin(x.cost,[.05,.1,.2],["<0.05","0.05–0.1","0.1–0.2","≥0.2"]),
-    "风险金额":x=>String(x.risk),"是否写备注":x=>x.notes.trim()?"有备注":"无备注",
+    "风险金额":x=>String(x.risk),"是否写复盘笔记":x=>x.note.trim()?"有笔记":"无笔记",
     "前笔结果":x=>x.prior||"缺失","当日第几笔":x=>x.nth?x.nth>=6?"第 6 笔起":"第 "+x.nth+" 笔":"缺失",
     "距前次平仓":x=>bin(x.gap,[5,15,60,180],["<5 分","5–15 分","15–60 分","1–3 小时","≥3 小时"]),
     "不利波动":x=>bin(x.exc?.mae,[.25,.5,.75,1],["<0.25R","0.25–0.5R","0.5–0.75R","0.75–1R","≥1R"]),
@@ -117,7 +122,16 @@ function compareGroups(rows,first,second,minimum,rankBy){
 function simulate(rows,rules={},annotate=false){
     const ordered=rows.filter(x=>x.start!=null&&x.end!=null)
         .sort((a,b)=>a.start-b.start||chronologyByCreation(a,b));
-    const pending=[], kept=[], skipped=[], counts=new Map(), daily=new Map();
+    const kept=[], skipped=[];
+    replayOrders(ordered,rules,annotate,(x,why)=>{
+        if(why) skipped.push({...x,why});
+        else kept.push(x);
+    });
+    return {ordered,kept,skipped};
+}
+// Manual replay and the search worker must make exactly the same entry decisions.
+function replayOrders(ordered,rules,annotate,visit){
+    const pending=[], counts=new Map(), daily=new Map();
     let lossRun=0,last=null,pauseUntil=-Infinity;
     for(const x of ordered){
         while(pending.length&&pending[0].end<x.start){
@@ -138,16 +152,15 @@ function simulate(rows,rules={},annotate=false){
         else if(x.start<pauseUntil) why="连亏冷静期";
         else if(rules.minPlan && !(x.planned_rr>=rules.minPlan)) why="计划盈亏比不足或缺失";
         else if(rules.method && x.entry_method!==rules.method) why="入场方式";
-        if(why){skipped.push({...x,why});continue;}
+        if(why){visit(x,why);continue;}
         const scale=rules.cost??1;
         const diff=(1-scale)*x.cost;
-        const y={...x,cost:x.cost*scale,r:x.r+diff,net:x.net+diff*x.risk};
-        kept.push(y);
+        const y=scale===1?x:{...x,cost:x.cost*scale,r:x.r+diff,net:x.net+diff*x.risk};
+        visit(y,why);
         pending.push(y);
         pending.sort(chronology);
         counts.set(x.day,count+1);
     }
-    return {ordered,kept,skipped};
 }
 function chronologyByCreation(a,b){return Date.parse(a.created_at)-Date.parse(b.created_at)||a.id.localeCompare(b.id);}
 
@@ -199,4 +212,4 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion,aggregate};

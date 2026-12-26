@@ -1,4 +1,5 @@
 import csv
+import json
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -104,7 +105,7 @@ class Persistence(unittest.TestCase):
         self.store = Storage(self.root)
 
     def test_crud_restart_screenshot_unicode_and_backup(self):
-        data = replace(LONG, notes='首次复盘, "保留引号"\n第二行')
+        data = replace(LONG, note='首次复盘, "保留引号"\n第二行')
         order = self.store.save_trade(data, images=(png(), png()))
         reopened = Storage(self.root)
         self.assertEqual(reopened.list_trades(), [order])
@@ -132,7 +133,7 @@ class Persistence(unittest.TestCase):
         self.store.save_settings(new_settings)
         reopened = Storage(self.root)
         self.assertEqual(reopened.read_settings(), new_settings)
-        edited = reopened.save_trade(replace(LONG, notes="edited"), original=first)
+        edited = reopened.save_trade(replace(LONG, note="edited"), original=first)
         second = reopened.save_trade(LONG)
         empty = reopened.save_trade(Inputs())
         self.assertEqual(edited.rates, Rates())
@@ -141,16 +142,40 @@ class Persistence(unittest.TestCase):
         self.assertEqual(calculate(second).net, D("35.6"))
         self.assertEqual(calculate(empty).status, "数据不完整")
 
-    def test_pending_entry_with_legacy_csv_and_later_fill(self):
-        existing = self.store.save_trade(SHORT)
+    def legacy_csv(self, omit=()):
         with self.store.csv_path.open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream)
-            legacy_keys = [key for key in reader.fieldnames if key not in ("entry_status", "tags")]
+            legacy_keys = ["notes" if k == "note" else k for k in reader.fieldnames
+                           if k not in ("grade", "mistake", *omit)]
             records = list(reader)
+        for row in records:
+            row["notes"] = row.pop("note")
         with self.store.csv_path.open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, legacy_keys, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(records)
+
+    def test_migrate_review_once_and_preserve_backup(self):
+        a = self.store.save_trade(replace(LONG, note='原文, "引号"\n第二行', tags=("甲",)), images=(png(),))
+        b = self.store.save_trade(replace(SHORT, note="重复"))
+        self.legacy_csv()
+        before = self.store.csv_path.read_bytes()
+        legacy = self.root / "review-v2.json"
+        legacy.write_text(json.dumps({a.id: dict(note="笔记", next="计划", grade="B", mistake="追价"),
+                                      b.id: dict(note="重复")}))
+        store = Storage(self.root)
+        expected = replace(a, inputs=replace(a.inputs, note=a.inputs.note+"\n\n笔记\n\n计划", grade="B", mistake="追价"))
+        self.assertEqual(store.list_trades(), [expected, b])
+        backup, = store.backups.glob("before-review-*")
+        self.assertEqual((backup / "trades.csv").read_bytes(), before)
+        self.assertEqual((backup / legacy.name).read_bytes(), legacy.read_bytes())
+        cleared = store.save_trade(replace(expected.inputs, note="", grade="", mistake=""), original=expected)
+        self.assertEqual(Storage(self.root).list_trades(), [cleared, b])
+        self.assertEqual(list(store.backups.glob("before-review-*")), [backup])
+
+    def test_pending_entry_with_legacy_csv_and_later_fill(self):
+        existing = self.store.save_trade(SHORT)
+        self.legacy_csv(("entry_status", "tags"))
         self.assertEqual(self.store.list_trades(), [existing])
         pending = self.store.save_trade(replace(LONG, entry_status=PENDING_ENTRY), images=(png(),))
         self.assertEqual(Storage(self.root).list_trades(), [existing, pending])
@@ -179,7 +204,7 @@ class Persistence(unittest.TestCase):
         original = self.store.save_trade(LONG)
         current = original
         for index in range(12):
-            current = self.store.save_trade(replace(LONG, notes=str(index)), original=current)
+            current = self.store.save_trade(replace(LONG, note=str(index)), original=current)
         self.assertEqual(len(list(self.store.backups.glob("*.csv"))), 10)
         with self.assertRaisesRegex(ValueError, "另一页面"):
             self.store.delete_trade(original)

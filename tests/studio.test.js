@@ -1,6 +1,20 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {annualSharpe,stats,split,compareGroups,simulate,excursion,aggregate}=require("../studio/analytics.js");
+const {annualSharpe,stats,split,compareGroups,simulate,excursion,aggregate,normalize}=require("../studio/analytics.js");
+test("Position value uses entry notional, including pending quantities before display rounding",()=>{
+    const row=(entry_status,quantity,entry_value=null,entry_price="60000")=>normalize({
+        inputs:{entry_price,entry_status},calc:{quantity,entry_value,exit_value:99},entry_time:"",exit_time:""
+    },{});
+    const filled=row("",1/3,20000);
+    assert.equal(filled.positionCoin,1/3);
+    assert.equal(filled.positionU,20000);
+    const planned=row("挂单未成交",1/3);
+    assert.equal(planned.positionU,20000);
+    assert.equal(planned.entry_value,null);
+    assert.equal(row("挂单未成交",null).positionU,null);
+    assert.equal(row("挂单未成交",2,null,"").positionU,null);
+    assert.equal(row("",null).positionU,null);
+});
 const minute=60000;
 const trade={symbol:"BTCUSDT.P",start:0,end:4*minute,entry_price:100,exit_price:104,price_risk:2,
     grossR:2,direction:"做多",valid:true};

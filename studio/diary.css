@@ -39,4 +39,3 @@ main:has(#diary) #page{min-height:0;flex:1}
 #diary-body blockquote{border-left:3px solid var(--green);padding:6px 16px;background:var(--inner);margin:10px 0}
 #diary-body img{max-width:100%;height:auto;border-radius:7px;vertical-align:middle;margin:7px 0}
 @media(max-width:1160px){#diary{gap:10px}#diary .ql-formats{margin-right:5px;padding-right:5px}#diary .ql-toolbar button{width:30px}.diary-hint{display:none}}
-@media(max-height:820px){aside button{padding-block:8px}.brand{padding-bottom:10px}.navtitle{padding-top:9px}aside footer{padding-top:10px}}

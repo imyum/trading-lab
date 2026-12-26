@@ -18,10 +18,27 @@ from modules.storage import Storage
 
 
 class Studio(unittest.TestCase):
+    def test_sidebar_preferences_and_desktop_icon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with local_server(root / "one") as url:
+                icon = Path(__file__).resolve().parents[1] / "components" / "trading-lab.ico"
+                with urlopen(url + "trading-lab.ico", timeout=5) as response:
+                    self.assertEqual(response.headers.get_content_type(), "image/x-icon")
+                    self.assertEqual(response.read(), icon.read_bytes())
+                for change in (dict(light=True, size=20), dict(sidebarCollapsed=True)):
+                    request = Request(url + "preferences", json.dumps(change).encode(),
+                                      {"X-Trading-Lab": "studio"})
+                    with urlopen(request, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+            for name, prefs in (("one", dict(light=True, size=20, sidebarCollapsed=True)), ("two", {})):
+                with local_server(root / name) as url, urlopen(url + "snapshot", timeout=5) as response:
+                    self.assertEqual(json.load(response)["preferences"], prefs)
+
     def test_saved_columns_follow_library_across_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            keys = ["symbol", "r", "notes"]
+            keys = ["symbol", "r", "grade", "mistake"]
             with local_server(root / "one") as url:
                 req = Request(url + "columns", json.dumps({"columns": keys}).encode(),
                               {"X-Trading-Lab": "studio"})
@@ -44,7 +61,6 @@ class Studio(unittest.TestCase):
             shot = BytesIO()
             Image.new("RGB", (32, 20)).save(shot, "PNG")
             original = store.save_trade(raw, images=(shot.getvalue(),))
-            initial = store.csv_path.read_bytes()
             with local_server(data) as url:
                 def read(path):
                     return urlopen(url + path, timeout=5).read()
@@ -80,23 +96,29 @@ class Studio(unittest.TestCase):
                 self.assertEqual(failure["series"], bars["series"])
                 self.assertEqual(json.loads(read("market")), bars)
                 self.assertEqual(json.loads(read("progress")), "")
-                post("journal", key=original.id, grade="A", note="review")
-                self.assertEqual(store.csv_path.read_bytes(), initial)
+                review = dict(tags=["甲", "乙"], grade="A · 按计划", mistake="过早离场", note="review")
+                saved = post("journal", id=original.id, revision=original.updated_at, inputs=review)
+                row = json.loads(read("snapshot"))["orders"][0]
+                self.assertEqual(row["inputs"], dict(snap["orders"][0]["inputs"], **review))
+                self.assertEqual(row["updated_at"], saved["revision"])
+                self.assertFalse((data / "review-v2.json").exists())
                 with self.assertRaises(HTTPError):
-                    post("journal", key=original.id, note="stale")
+                    post("journal", id=original.id, revision=original.updated_at, inputs=review)
                 with self.assertRaises(HTTPError):
                     urlopen(url+"delete", b"{}")
                 s = snap["settings"]
                 s["rates"]["maker_fee"] = "0.012"
                 post("settings", **s)
-                body = dict(inputs=dict(row["inputs"], notes="new", entry_time=row["entry_time"]),
-                            images=[], removed=[], id=original.id, revision=original.updated_at)
+                body = dict(inputs=dict(row["inputs"], note="new", entry_time=row["entry_time"]),
+                            images=[], removed=[], id=original.id, revision=row["updated_at"])
                 post("save", **body)
                 edited = store.list_trades()[0]
                 self.assertEqual(edited.rates, original.rates)
                 self.assertEqual(edited.screenshots, original.screenshots)
                 self.assertEqual(edited.inputs.entry_time, raw.entry_time)
-                self.assertEqual(edited.inputs.tags, raw.tags)
+                self.assertEqual(edited.inputs.tags, ("甲", "乙"))
+                self.assertEqual(edited.inputs.note, "new")
+                self.assertEqual(edited.inputs.grade, review["grade"])
                 with self.assertRaises(HTTPError):
                     post("save", **body)
                 post("delete", id=edited.id, revision=edited.updated_at)

@@ -36,9 +36,9 @@ export default function ({parentElement, data, setTriggerValue}) {
         for (const [index, value] of cells.entries()) {
             const cell = row.insertCell();
             cell.hidden = hidden.has(index);
-            if (data.headers[index] === "备注" && value) {
+            if (data.headers[index] === "失误类型" && value) {
                 const preview = document.createElement("span");
-                preview.className = "note-preview";
+                preview.className = "mistake-preview";
                 preview.textContent = value;
                 cell.title = value;
                 cell.append(preview);

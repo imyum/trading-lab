@@ -20,8 +20,10 @@ from .orders import Inputs, PENDING_ENTRY, RATE_LABELS, Rates, Settings, Trade, 
 
 INPUT_KEYS = tuple(field.name for field in fields(Inputs))
 CSV_KEYS = ("id", *INPUT_KEYS, "created_at", "updated_at", *RATE_LABELS, "screenshots")
-PRE_TAG_CSV_KEYS = tuple(key for key in CSV_KEYS if key != "tags")
+PRE_REVIEW_CSV_KEYS = tuple("notes" if k == "note" else k for k in CSV_KEYS if k not in ("grade", "mistake"))
+PRE_TAG_CSV_KEYS = tuple(key for key in PRE_REVIEW_CSV_KEYS if key != "tags")
 LEGACY_CSV_KEYS = tuple(key for key in PRE_TAG_CSV_KEYS if key != "entry_status")
+OLD_HEADERS = (PRE_REVIEW_CSV_KEYS, PRE_TAG_CSV_KEYS, LEGACY_CSV_KEYS)
 IMAGE_LIMIT = 10 * 1024 * 1024
 IMAGE_FORMATS = {"PNG", "JPEG", "WEBP", "GIF", "BMP"}
 _lock = RLock()
@@ -86,8 +88,24 @@ class Storage:
             self.screenshots.mkdir(parents=True, exist_ok=True)
             if not self.csv_path.exists():
                 self._write_trades([])
+            else:
+                with self.csv_path.open(encoding="utf-8-sig", newline="") as stream:
+                    header = tuple(next(csv.reader(stream), ()))
+                if header in OLD_HEADERS:
+                    self._migrate_reviews()
             if not self.settings_path.exists():
                 self._write_settings(Settings())
+
+    def _migrate_reviews(self) -> None:
+        # The new CSV header is the commit marker. Never replay old text after a user clears it.
+        trades = self.list_trades()
+        backup = self.backups / f"before-review-{uuid4().hex}"
+        backup.mkdir()
+        atomic_write(backup / "trades.csv", self.csv_path.read_bytes())
+        reviews = self.root / "review-v2.json"
+        if reviews.exists():
+            atomic_write(backup / reviews.name, reviews.read_bytes())
+        self._write_trades(trades)
 
     def read_settings(self) -> Settings:
         try:
@@ -121,8 +139,15 @@ class Storage:
         try:
             with self.csv_path.open(encoding="utf-8-sig", newline="") as stream:
                 reader = csv.DictReader(stream, strict=True)
-                if tuple(reader.fieldnames or ()) not in (CSV_KEYS, PRE_TAG_CSV_KEYS, LEGACY_CSV_KEYS):
+                header = tuple(reader.fieldnames or ())
+                if header != CSV_KEYS and header not in OLD_HEADERS:
                     raise ValueError("CSV 表头不匹配。")
+                legacy = self.root / "review-v2.json"
+                reviews = {}
+                if header in OLD_HEADERS and legacy.exists():
+                    reviews = json.loads(legacy.read_text("utf-8-sig"))
+                    if not isinstance(reviews, dict):
+                        raise ValueError("review-v2.json 格式无效。")
                 for row in reader:
                     line = reader.line_num
                     if None in row or None in row.values():
@@ -138,6 +163,15 @@ class Storage:
                     if row.get("entry_status") == "挂单未进场":
                         row["entry_status"] = PENDING_ENTRY
                     row["tags"] = _list_of_strings(json.loads(row.get("tags") or "[]"))
+                    if "notes" in row:
+                        item = reviews.get(trade_id, {})
+                        if not isinstance(item, dict) or any(not isinstance(item.get(k, ""), str)
+                                                            for k in ("note", "next", "grade", "mistake")):
+                            raise ValueError("旧复盘记录格式无效。")
+                        parts = (row.pop("notes"), item.get("note", ""), item.get("next", ""))
+                        row["note"] = "\n\n".join(dict.fromkeys(p for p in parts if p.strip()))
+                        row["grade"] = item.get("grade", "")
+                        row["mistake"] = item.get("mistake", "")
                     trades.append(Trade(
                         trade_id, Inputs(**{key: row[key] for key in INPUT_KEYS if key in row}), _read_rates(row),
                         row["created_at"], row["updated_at"], names,

@@ -27,6 +27,8 @@ class Filters:
     tags: tuple[str, ...] = ()
     query: str = ""
     untagged: bool = False
+    grade: tuple[str, ...] = ()
+    mistake: tuple[str, ...] = ()
 
 
 def filter_rows(rows: list[Row], filters: Filters, tz: timezone) -> list[Row]:
@@ -36,6 +38,7 @@ def filter_rows(rows: list[Row], filters: Filters, tz: timezone) -> list[Row]:
             (filters.symbol, trade.inputs.symbol), (filters.direction, trade.inputs.direction),
             (filters.entry, trade.inputs.entry_method), (filters.reason, result.exit_reason),
             (filters.status, result.status),
+            (filters.grade, trade.inputs.grade.strip()), (filters.mistake, trade.inputs.mistake.strip()),
         )
         if any(options and actual not in options for options, actual in pairs):
             continue
@@ -44,7 +47,8 @@ def filter_rows(rows: list[Row], filters: Filters, tz: timezone) -> list[Row]:
         if filters.tags and not set(filters.tags).intersection(trade.inputs.tags):
             continue
         if filters.query and not any(filters.query.casefold() in field.casefold()
-                                     for field in (trade.inputs.notes, trade.id, *trade.inputs.tags)):
+                                     for field in (trade.inputs.note, trade.inputs.grade, trade.inputs.mistake,
+                                                   trade.id, *trade.inputs.tags)):
             continue
         if filters.start or filters.end:
             stamp = result.exit_time if filters.by_close else result.entry_time
@@ -186,7 +190,7 @@ def classify(rows: list[Row], group: str) -> list[dict]:
         return table
 
 DIMENSIONS = (*GROUPS, "标签", "开仓星期", "开仓小时", "开仓月份", "平仓月份",
-              "持仓时长", "计划盈亏比", "止损幅度", "风险金额", "执行成本", "备注情况")
+              "持仓时长", "计划盈亏比", "止损幅度", "风险金额", "执行成本", "执行评级", "失误类型", "复盘笔记情况")
 WEEK = tuple("周" + day for day in "一二三四五六日")
 
 
@@ -220,7 +224,9 @@ def _keys(trade, r, dimension, tz):
         "执行成本": lambda: _band((r.fees + r.slippage) / r.risk,
                              (Decimal(".05"), Decimal(".1"), Decimal(".2")),
                              ("<0.05R", "0.05–0.1R", "0.1–0.2R", "≥0.2R")),
-        "备注情况": lambda: "有备注" if data.notes.strip() else "无备注",
+        "执行评级": lambda: data.grade or "未评",
+        "失误类型": lambda: data.mistake or "未标注",
+        "复盘笔记情况": lambda: "有笔记" if data.note.strip() else "无笔记",
     }
     return (selectors[dimension](),)
 

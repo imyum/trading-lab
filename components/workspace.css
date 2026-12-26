@@ -60,6 +60,17 @@
     border-top: 2px solid #529985;
 }
 .st-key-ledger [data-testid="stDataFrame"] { margin-block: .25rem; }
+.st-key-performance_summary [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.st-key-performance_summary [data-testid="stColumn"] { width: 100%; min-width: 0; }
+.st-key-performance_summary [data-testid="stMetricValue"],
+.st-key-performance_summary [data-testid="stMetricValue"] * {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+}
 
 @media (max-width: 640px) {
     [data-testid="stMainBlockContainer"] { padding-inline: 1rem; }
@@ -70,9 +81,9 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .st-key-ledger_summary [data-testid="stColumn"],
-    .st-key-performance_summary [data-testid="stColumn"] { width: 100%; min-width: 0; }
+    .st-key-ledger_summary [data-testid="stColumn"] { width: 100%; min-width: 0; }
     .st-key-ledger_summary [data-testid="stColumn"]:first-child { grid-column: 1 / -1; }
+    .st-key-performance_summary [data-testid="stColumn"]:nth-last-child(-n+2) { grid-column: 1 / -1; }
 }
 
 .review-tiles {

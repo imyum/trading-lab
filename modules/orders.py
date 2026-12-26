@@ -55,9 +55,16 @@ class Inputs:
     stop_loss: str = ""
     take_profit: str = ""
     risk: str = ""
-    notes: str = ""
+    note: str = ""
     entry_status: str = ""
     tags: tuple[str, ...] = ()
+    grade: str = ""
+    mistake: str = ""
+
+    @property
+    def notes(self) -> str:
+        """Read-only compatibility for existing analysis scripts. Never serialized."""
+        return self.note
 
 
 @dataclass(frozen=True)

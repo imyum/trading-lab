@@ -4,7 +4,7 @@ import base64
 import binascii
 from calendar import Calendar
 from datetime import date, datetime
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from io import BytesIO
 from html import escape
 import os
@@ -27,6 +27,8 @@ from modules.storage import IMAGE_LIMIT, Storage, screenshot_png
 ROOT = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
 DAY_MIN, DAY_MAX = date(1900, 1, 1), date(2200, 12, 31)
+GRADES = ("A · 按计划", "B · 有偏差", "C · 未执行")
+MISTAKES = ("过早离场", "追价", "忽视止损", "重复交易", "偏离计划")
 st.set_page_config(page_title=f"Trading Lab v{VERSION}", layout="wide")
 
 paste_control = st.components.v2.component(
@@ -98,6 +100,24 @@ def position_size_text(result):
         ctx.prec = 10
         value = result.quantity.normalize()
     text = format(value, "f" if -8 <= value.adjusted() < 14 else "E")
+    return f"{text}（计划）" if result.status == PENDING_ENTRY else text
+
+
+def position_value(trade, result):
+    if result.status == PENDING_ENTRY and result.quantity is not None:
+        with localcontext() as ctx:
+            ctx.prec = 160
+            return Decimal(trade.inputs.entry_price) * result.quantity
+    return result.entry_value
+
+
+def position_value_text(trade, result):
+    value = position_value(trade, result)
+    if value is None:
+        return "—"
+    with localcontext() as ctx:
+        ctx.rounding = ROUND_HALF_UP
+        text = f"{value:,.2f}"
     return f"{text}（计划）" if result.status == PENDING_ENTRY else text
 
 
@@ -188,9 +208,14 @@ def filters_panel(symbols, tz, prefix, container, rows):
         entry = first.multiselect("入场方式", ENTRIES, key=f"{prefix}-entry")
         reason = second.multiselect("出场原因", EXITS, key=f"{prefix}-exit")
         status = third.multiselect("订单状态", OUTCOMES, key=f"{prefix}-status")
+        left, right = st.columns(2)
+        grades = left.multiselect("执行评级", list(dict.fromkeys(["", *GRADES, *(t.inputs.grade.strip() for t, _ in rows)])),
+                                  format_func=lambda v: v or "未填写", key=f"{prefix}-grade")
+        mistakes = right.multiselect("失误类型", list(dict.fromkeys(["", *MISTAKES, *(t.inputs.mistake.strip() for t, _ in rows)])),
+                                     format_func=lambda v: v or "未填写", key=f"{prefix}-mistake")
         tags = sorted({tag for t, _ in rows for tag in t.inputs.tags})
         with st.container(horizontal=True, vertical_alignment="bottom"):
-            query = st.text_input("搜索", placeholder="备注、订单 ID 或标签", key=f"{prefix}-query")
+            query = st.text_input("搜索", placeholder="复盘、订单 ID 或标签", key=f"{prefix}-query")
             untagged = st.checkbox("仅无标签", key=f"{prefix}-untagged")
             chosen = st.multiselect("标签（任一匹配）", tags, key=f"{prefix}-tags", disabled=untagged)
         st.caption(f"日期按{basis}筛选（{tz}），包含起止当天。")
@@ -198,11 +223,14 @@ def filters_panel(symbols, tz, prefix, container, rows):
             st.error("结束日期不得早于起始日期。")
             return None
     return Filters(start, end, tuple(symbol), tuple(direction), tuple(entry), tuple(reason), tuple(status),
-                   basis == "平仓时间", () if untagged else tuple(chosen), query.strip(), untagged)
+                   basis == "平仓时间", () if untagged else tuple(chosen), query.strip(), untagged,
+                   grade=tuple(grades), mistake=tuple(mistakes))
 
 
 def column_picker(headers, currency):
     hidden = st.session_state.get("hidden_order_columns", set())
+    if "持仓量" in hidden:
+        hidden = hidden | {"持仓量.币", "持仓量.U"}
 
     def restore_all():
         for name in headers:
@@ -228,7 +256,7 @@ def orders_page(rows, symbols, settings, tz):
     currency = settings.currency
     columns = [
         "交易标的", "状态", "净 R", "净收益", "开仓时间", "平仓时间", "交易方向", "入场方式",
-        "出场原因", "风险金额", "持仓量", "计划盈亏比", "持仓时长", "订单 ID", "备注", "标签", "操作",
+        "出场原因", "风险金额", "持仓量.币", "持仓量.U", "计划盈亏比", "持仓时长", "订单 ID", "标签", "执行评级", "失误类型", "操作",
     ]
     with ledger.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
         st.subheader("订单列表", width="content")
@@ -266,11 +294,13 @@ def orders_page(rows, symbols, settings, tz):
         "净 R": lambda trade, r: r.net_r,
         f"净收益 ({currency})": lambda trade, r: r.net,
         f"风险金额 ({currency})": lambda trade, r: r.risk,
-        "持仓量": lambda trade, r: r.quantity,
+        "持仓量.币": lambda trade, r: r.quantity,
+        "持仓量.U": position_value,
         "计划盈亏比": lambda trade, r: r.planned_rr,
         "持仓时长": lambda trade, r: r.duration,
         "订单 ID": lambda trade, r: trade.id,
-        "备注": lambda trade, r: trade.inputs.notes or None,
+        "执行评级": lambda trade, r: trade.inputs.grade or None,
+        "失误类型": lambda trade, r: trade.inputs.mistake or None,
         "标签": lambda trade, r: trade.inputs.tags or None,
     }
     sort_field, descending = st.session_state.get("ledger_sort", ("开仓时间", True))
@@ -288,9 +318,10 @@ def orders_page(rows, symbols, settings, tz):
         ), "cells": [
             trade.inputs.symbol or "—", result.status, digits(result.net_r), digits(result.net), display_time(result.entry_time, tz),
             display_time(result.exit_time, tz), trade.inputs.direction or "—", trade.inputs.entry_method or "—",
-            result.exit_reason or "—", digits(result.risk), position_size_text(result), digits(result.planned_rr),
+            result.exit_reason or "—", digits(result.risk), position_size_text(result), position_value_text(trade, result),
+            digits(result.planned_rr),
             duration_text(result.duration.total_seconds() if result.duration is not None else None), trade.id[:8],
-            trade.inputs.notes, trade.inputs.tags,
+            trade.inputs.tags, trade.inputs.grade, trade.inputs.mistake,
         ]}
         for trade, result in ordered
     ]
@@ -385,7 +416,8 @@ def attachments_editor(trade, key):
     return removed, (*[item.getvalue() for item in uploaded], *pending.values())
 
 
-def order_editor(store, settings, symbols, tz, original, known_tags):
+def order_editor(store, settings, symbols, tz, original, trades):
+    known_tags = {tag for t in trades for tag in t.inputs.tags}
     key = f"editor-{st.session_state.form_version}"
     base = original.inputs if original else Inputs(symbol=settings.default_symbol)
     st.header("编辑订单" if original else "新增订单")
@@ -430,7 +462,15 @@ def order_editor(store, settings, symbols, tz, original, known_tags):
             "标签", sorted(set(known_tags).union(base.tags)), default=base.tags,
             accept_new_options=True, placeholder="选择已有标签，或输入后按 Enter", key=f"{key}-tags",
         )
-        notes = st.text_area("备注", base.notes, key=f"{key}-notes", max_chars=30000)
+        left, right = st.columns(2)
+        grades = list(dict.fromkeys(["", *GRADES, base.grade]))
+        grade = left.selectbox("执行评级", grades, index=grades.index(base.grade),
+                               format_func=lambda v: v or "未评", key=f"{key}-grade")
+        mistakes = list(dict.fromkeys([*MISTAKES,
+                                       *(t.inputs.mistake for t in trades if t.inputs.mistake)]))
+        mistake = right.selectbox("失误类型", mistakes, index=mistakes.index(base.mistake) if base.mistake in mistakes else None,
+                                  accept_new_options=True, placeholder="选择或输入失误类型", key=f"{key}-mistake")
+        note = st.text_area("复盘笔记", base.note, key=f"{key}-note")
         removed, images = attachments_editor(original, key)
     save, cancel, _ = st.columns([1, 1, 5])
     cancel.button(
@@ -443,7 +483,7 @@ def order_editor(store, settings, symbols, tz, original, known_tags):
                 symbol=(symbol or "").strip(), direction=direction or "", entry_method=method or "",
                 entry_time=collect_time(*entry_time, tz, "开仓"),
                 entry_status=PENDING_ENTRY if pending else "",
-                exit_time=collect_time(*exit_time, tz, "平仓"), notes=notes, **raw,
+                exit_time=collect_time(*exit_time, tz, "平仓"), note=note, grade=grade, mistake=(mistake or "").strip(), **raw,
                 tags=tuple(dict.fromkeys(tag.strip() for tag in tags if tag.strip())),
             )
             saved = store.save_trade(data, original=original, removed=removed, images=images)
@@ -503,13 +543,15 @@ def detail_page(store, trade, result, settings, tz):
         st.error(error)
 
     currency = settings.currency
-    summary = st.container(key="performance_summary").columns(5)
+    summary = st.container(key="performance_summary").columns(6)
     summary[0].metric("状态", result.status, border=True)
     summary[1].metric(f"净收益 ({currency})", digits(result.net), border=True)
     summary[2].metric("计划盈亏比", digits(result.planned_rr), border=True)
     summary[3].metric("实际收益 R 倍数", digits(result.net_r), border=True)
-    summary[4].metric("持仓量", position_size_text(result), border=True,
+    summary[4].metric("持仓量.币", position_size_text(result), border=True,
                       help="风险金额 ÷ |开仓价 − 初始止损价|，以标的数量计。挂单未成交时显示计划数量。")
+    summary[5].metric("持仓量.U", position_value_text(trade, result), border=True,
+                      help="入场价 × 持仓币数。挂单未成交时显示计划金额。")
     data = trade.inputs
     fields = {
         "订单 ID": trade.id, "交易标的": data.symbol, "交易方向": data.direction,
@@ -538,13 +580,15 @@ def detail_page(store, trade, result, settings, tz):
         cols = st.columns(4)
         for col, (key, label) in zip(cols, RATE_LABELS.items()):
             col.metric(label, percent(getattr(trade.rates, key)))
-    st.subheader("标签")
+    st.subheader("复盘记录")
+    st.text(f"执行评级　{data.grade or '未评'}　　 失误类型　{data.mistake or '—'}")
+    st.caption("标签")
     if data.tags:
         st.html('<div class="order-tags">' + "".join(f"<span>{escape(tag)}</span>" for tag in data.tags) + "</div>")
     else:
         st.caption("暂无标签。")
-    st.subheader("备注")
-    st.text(data.notes or "—")
+    st.caption("复盘笔记")
+    st.text(data.note or "—")
     st.subheader("截图")
     if not trade.screenshots:
         st.caption("暂无截图。")
@@ -639,6 +683,7 @@ def statistics_page(rows, symbols, settings, tz):
         st.text("筛选已启用 · " + "　".join(str(x) for x in (
             "平仓" if filters.by_close else "开仓", filters.start, filters.end,
             *filters.symbol, *filters.direction, *filters.entry, *filters.reason, *filters.status,
+            *(v or "评级未填写" for v in filters.grade), *(v or "失误未填写" for v in filters.mistake),
             *filters.tags, filters.query, "仅无标签" if filters.untagged else "") if x))
     render_review(filter_rows(rows, filters, tz), settings, tz, image_dialog)
 
@@ -681,14 +726,14 @@ def main():
     if screen == "list":
         orders_page(rows, symbols, settings, tz)
     elif screen == "new":
-        order_editor(store, settings, symbols, tz, None, {tag for t in trades for tag in t.inputs.tags})
+        order_editor(store, settings, symbols, tz, None, trades)
     else:
         match = next(((t, r) for t, r in rows if t.id == st.session_state.order_id), None)
         if match is None:
             st.warning("此订单已不存在。")
             st.button("返回列表", on_click=open_screen, args=("list",))
         elif screen == "edit":
-            order_editor(store, settings, symbols, tz, st.session_state.original, {tag for t in trades for tag in t.inputs.tags})
+            order_editor(store, settings, symbols, tz, st.session_state.original, trades)
         else:
             detail_page(store, *match, settings, tz)
 
