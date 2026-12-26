@@ -25,30 +25,41 @@ const LabTradeImage=(()=>{
         return {w,h,rgb};
     }
 
-    // The fifth scanline spans both rounded corners. Require padding above and below
-    // the text, so candles and long grid lines cannot masquerade as price labels.
+    // The last uninterrupted scanline above the text is at offset 2 on
+    // compact price tags and 4 on regular tags. Neighbours can be flush.
     function labels({w,h,rgb}){
         const found=[];
-        for(let y=4;y<h-14;y++){
+        for(let y=2;y<h-12;y++){
             for(let x=0;x<w;){
-                const color=rgb(x,y), left=x++;
+                const color=rgb(x,y),left=x++;
                 if(!palette.has(color))continue;
                 while(x<w&&rgb(x,y)===color)x++;
-                const width=x-left,time=color===BLUE,height=time?22:19,top=y-4;
+                const width=x-left,time=color===BLUE;
                 if(time?Math.abs(width-143)>1:width<29||width>115)continue;
-                const mid=left+Math.floor(width/2);
-                if(rgb(mid,top-1)===color||rgb(mid,top+height)===color)continue;
-                if([top+1,top+height-2].some(row=>[left+4,mid,x-5].some(i=>rgb(i,row)!==color)))continue;
-                found.push({x:left,y:top+Math.floor(height/2),width,color});
+                for(const height of time?[22]:[19,17]){
+                    const top=y-(height===17?2:4),bottom=top+height-1;
+                    const columns=[left+4,left+(width>>1),x-5];
+                    if(columns.some(i=>rgb(i,top)!==color||rgb(i,bottom)!==color))continue;
+                    if(height===17){
+                        if(rgb(left,top)!==color||rgb(x-1,top)===color||rgb(x-1,bottom)===color)continue;
+                    }else{
+                        const flush=row=>rgb(columns[1],row)===color;
+                        const corner=row=>rgb(left+2,row)!==color&&rgb(x-3,row)!==color;
+                        if((flush(top-1)||flush(bottom+1))&&
+                            (time||!corner(top)||!corner(bottom)))continue;
+                    }
+                    found.push({x:left,y:top+(height>>1),width,color,height});
+                    break;
+                }
             }
         }
         return found;
     }
 
     function ink(img,tag){
-        const {x,y,color}=tag,shift=color===RED?8:color===CYAN?0:16;
+        const {x,y:row,color}=tag,y=tag.tagY??row,shift=color===RED?8:color===CYAN?0:16;
         const bg=color>>shift&255,range=color===CYAN?-bg:255-bg;
-        return (dx,dy)=>((img.rgb(x+dx,y-(color===BLUE?5:4)+dy) >> shift & 255)-bg)/range;
+        return (dx,dy)=>((img.rgb(x+dx,y-(tag.height===19?4:5)+dy) >> shift & 255)-bg)/range;
     }
 
     function digit(sample,start){
@@ -65,7 +76,8 @@ const LabTradeImage=(()=>{
             });
         }
         const best=Math.min(...scores),n=scores.indexOf(best);
-        if(best>60||scores.some((s,i)=>i!==n&&s-best<8))return "?";
+        // Allow a small amount of extra antialiasing only on a decisive match.
+        if(best>70||scores.some((s,i)=>i!==n&&s-best<(best>60?20:8)))return "?";
         return String(n);
     }
 
@@ -135,42 +147,214 @@ const LabTradeImage=(()=>{
         return {left,right,from,to,entry,target,stop,scale};
     }
 
-    function trailingStop(img,box,entryPrice,unit){
-        const {left,right,scale,entry,stop}=box,lines=[];
-        const dark=c=>c>=0&&(c>>16)<95&&(c>>8&255)<95&&(c&255)<95;
+    // Position drawings split at a horizontal grey seam. Candle bodies and
+    // annotations may obscure short sections, and crowded axis tags move.
+    // Grey under the translucent orange, purple and green indicator bands.
+    const seamColors=new Set([GRAY,0x8d8273,0x738a7f,0x867889,0x40a46a,0xbc6475,0xc66d5e]);
+    function seam({rgb},entry){
+        let best;
+        for(let y=entry.y-45;y<=entry.y+45;y++){
+            let first,last,count=0;
+            for(let x=0;x<entry.x-2;x++){
+                if(!seamColors.has(rgb(x,y))){
+                    // A horizontal drawing can cover the entry seam.
+                    if(y!==entry.y||rgb(x,y)!==0x2157f3)continue;
+                    const a=rgb(x,y-2),b=rgb(x,y+2);
+                    if(!(tint(a,CYAN)&&tint(b,RED)||tint(a,RED)&&tint(b,CYAN)))continue;
+                }
+                if(!count||x-last>50){first=x;count=0;}
+                last=x;
+                count++;
+                if(count<6||last-first<8||count<(last-first)*.32)continue;
+                if(!best||count>best.count)best={left:first,right:last+1,y,count};
+            }
+        }
+        return best;
+    }
+
+    function tint(c,color){
+        const r=c>>16,g=c>>8&255,b=c&255;
+        // Uncovered indicator bands can continue past the edge of the position.
+        if(c===0xdff7f9||c===0xd5edef||c===0xc4f0f4)return false;
+        if(color===CYAN)return c===0xddebe0||c===0xd2dbf0||c===0xc9d3e7||
+            r>=130&&b-r>19&&g-r>12&&b>=g;
+        return c===0xfcd0c4||c===0xf3c7bb||c===0xe3e1d8||c===0xe1cac2||c===0xdddde1||c===0xefc2d6||
+            g>=145&&r-g>16&&r-b>12&&b>=g-4;
+    }
+
+    // Look for a transition from the position fill to the chart background.
+    // Locate it independently of the tag centre before checking the price scale.
+    function edgeRow({rgb},span,tag){
+        const side=Math.sign(tag.y-span.y);
+        if(!side)return;
+        let best;
+        const step=Math.max(1,Math.floor((span.right-span.left)/70));
+        for(let y=tag.y-56;y<=tag.y+56;y++){
+            if((y-span.y)*side<8)continue;
+            let score=0,n=0;
+            for(let x=span.left;x<span.right;x+=step){
+                for(const d of [1,2,4,7]){
+                    if(tint(rgb(x,y-side*d),tag.color))score++;
+                    if(tint(rgb(x,y+side*d),tag.color))score--;
+                    n++;
+                }
+            }
+            score=score/n-Math.abs(tag.y-y)*.005;
+            if(!best||score>best.score)best={score,y};
+        }
+        if(best?.score>.24)return {...tag,tagY:tag.y,y:best.y,score:best.score};
+    }
+
+    function unselected(img,tags){
+        const axes=[...new Set(tags.filter(t=>t.color===GRAY).map(t=>t.x))].sort((a,b)=>a-b);
+        for(const x of axes){
+            const scale=tags.filter(t=>t.x===x&&t.color!==BLUE);
+            if(!scale.some(t=>t.color===RED)||!scale.some(t=>t.color===CYAN)){
+                if(scale.length>=2)return;
+                continue;
+            }
+            const boxes=[];
+            for(const tag of scale.filter(t=>t.color===GRAY)){
+                const span=seam(img,tag);
+                if(!span)continue;
+                const entry={...tag,y:span.y,tagY:tag.y};
+                const edges=scale.filter(t=>t.color===CYAN||t.color===RED)
+                    .map(t=>edgeRow(img,span,t)).filter(Boolean);
+                for(const stop of edges.filter(e=>e.color===RED)){
+                    for(const target of edges.filter(e=>e.color===CYAN)){
+                        if((stop.y-entry.y)*(target.y-entry.y)>=0)continue;
+                        const box={...span,entry,stop,target,scale};
+                        const plan=readPlan(img,box);
+                        if(!plan)continue;
+                        const score=stop.score+target.score-plan.error*.16-Math.abs(entry.tagY-entry.y)*.012;
+                        if(score<.86||Math.abs(stop.tagY-stop.y)+Math.abs(target.tagY-target.y)>72)continue;
+                        boxes.push({box,score});
+                    }
+                }
+            }
+            // In historical charts earlier drawings are left of the current trade.
+            const latest=Math.max(...boxes.map(b=>b.box.left));
+            const current=boxes.filter(b=>b.box.right>latest);
+            current.sort((a,b)=>b.score-a.score);
+            if(current.length===1||current[0]?.score>current[1]?.score+.045){
+                const box=current[0].box;
+                // Another trade may extend off the right edge of the chart.
+                if(boxes.length>current.length&&box.right>=x-3)return;
+                const plan=readPlan(img,box);
+                // Near-identical price tags within a pixel cannot be ordered
+                // reliably from geometry alone.
+                if(current.slice(1).some(({box:b})=>{
+                    const other=readPlan(img,b);
+                    return ["stop","target"].some(k=>other[k]!==plan[k]&&
+                        Math.abs(other[k]-plan[k])<Math.abs(plan.unit));
+                }))return;
+                extendSpan(img,box);
+                return box;
+            }
+            return;
+        }
+    }
+
+    function extendSpan({rgb},box){
+        let gap=0;
+        for(let x=box.right;x<box.entry.x&&gap<10;x++){
+            let evidence=0;
+            for(const tag of [box.stop,box.target]){
+                for(let k=1;k<=12;k++){
+                    const y=Math.round(box.entry.y+(tag.y-box.entry.y)*k/13);
+                    if(tint(rgb(x,y),tag.color))evidence++;
+                }
+            }
+            if(evidence>=10){box.right=x;gap=0;}
+            else gap++;
+        }
+    }
+
+    function readPlan(img,box){
+        const entry=price(img,box.entry),stop=price(img,box.stop),target=price(img,box.target);
+        const unit=(target-stop)/(box.target.y-box.stop.y);
+        const error=Math.abs((entry-stop)/unit-(box.entry.y-box.stop.y));
+        if(entry&&stop&&target&&unit<0&&(target-entry)*(stop-entry)<0&&error<=(box.from?2:3))
+            return {entry,stop,target,unit,error};
+    }
+
+    function touched({rgb},box,y){
+        // A selected handle pins the exact candle. With only a shaded box,
+        // allow for the body straddling the last visible seam pixel.
+        const first=box.from?-1:-7,last=box.from?1:4;
+        for(let x=box.right+first;x<=box.right+last;x++){
+            for(const color of [RED,CYAN]){
+                if(box.from){
+                    const body=dy=>{
+                        const c=rgb(x,y+dy),r=c>>16,g=c>>8&255,b=c&255;
+                        return color===RED?r>155&&r-g>65&&r-b>50:g>120&&b>140&&b-r>110;
+                    };
+                    if((body(-2)&&body(-1))||(body(1)&&body(2)))return true;
+                }else{
+                    for(let j=-3;j<=2;j++)
+                        if(rgb(x,y+j)===color&&rgb(x,y+j+1)===color)return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // The darker realised portion of a TradingView position ends at the
+    // hit level even if an indicator covers the wick. Sample inside the edge.
+    const realisedStop=new Set([0xfbc7cb,0xf3bfc3,0xfab7bc,0xf2afb4]);
+    const realisedTarget=new Set([0xb9ecf4,0xb0e4eb,0xa3e8ef,0x9be0e7]);
+    function filledTo({rgb},box,edge){
+        const colors=edge===box.stop?realisedStop:realisedTarget;
+        const side=Math.sign(box.entry.y-edge.y);
+        let count=0;
+        for(let x=box.left;x<box.right;x++){
+            let hits=0;
+            for(let d=2;d<=6;d++)if(colors.has(rgb(x,edge.y+side*d)))hits++;
+            if(hits>=2)count++;
+        }
+        return count>Math.max(4,(box.right-box.left)*.08);
+    }
+
+    function activeLine(img,box,plan){
+        const {entry,unit,target,stop}=plan,direction=Math.sign(target-stop);
+        const {left,right,scale}=box;
+        let active;
         for(const tag of scale.filter(t=>t.color===BLACK)){
             const value=price(img,tag);
-            if(!value)continue;
-            // TradingView displaces overlapping labels. Use the price scale to locate
-            // the real line and require it to extend all the way to this axis.
-            const y=Math.round(entry.y+(Number(value)-entryPrice)/unit);
-            if(Math.abs(y-tag.y)>22)continue;
-            for(const offset of [0,1,-1,2,-2]){
-                const row=y+offset;
-                let start=tag.x,gap=0;
-                for(let x=tag.x-2;x>=left;x--){
-                    if(dark(img.rgb(x,row))){start=x;gap=0;}
-                    else if(++gap>6)break;
+            if(!value||direction*(value-stop)<=0||active&&direction*(value-active.value)<=0)continue;
+            const y=Math.round(box.entry.y+(value-entry)/unit);
+            if(Math.abs(tag.y-y)>42)continue;
+            // Reject unrelated black tags and lines belonging to earlier drawings.
+            for(const dy of [0,-1,1,-2,2,-3,3]){
+                const row=y+dy;
+                let ink=0,before=0,first=tag.x;
+                for(let x=Math.max(0,left-60);x<tag.x-1;x++){
+                    const c=img.rgb(x,row);
+                    if(c<0||(c>>16)>=95||(c>>8&255)>=95||(c&255)>=95)continue;
+                    if(x<left)before++;
+                    else {ink++;first=Math.min(first,x);}
                 }
-                if(start>=right-2||tag.x-2-start<30)continue;
-                lines.push({value,start,row});
+                // The last candle and the marker can hide the first few pixels.
+                if(ink<14||first>right+8||(before>45&&img.rgb(80,row)===BLACK&&left>160))continue;
+                active={value,row};
                 break;
             }
         }
-        let active;
-        const direction=Math.sign(stop.y-entry.y);
-        for(const line of lines.sort((a,b)=>a.start-b.start)){
-            if(direction*(stop.y-line.row)<=0)continue;
-            if(!active||direction*(line.value-active.value)>0)active=line;
+        return active;
+    }
+
+    function suggestExit(img,box,plan){
+        const {stop,target}=plan,line=activeLine(img,box,plan);
+        if(line&&touched(img,box,line.row))
+            return {exitCandidate:line.value,exitReason:"触及移动止损线"};
+        let targetHit=filledTo(img,box,box.target),stopHit=filledTo(img,box,box.stop);
+        if(!targetHit&&!stopHit){
+            targetHit=touched(img,box,box.target.y);
+            stopHit=touched(img,box,box.stop.y);
         }
-        if(!active)return;
-        // Only the candle centred on the blue endpoint counts. Require a continuous
-        // red or cyan body/wick on both sides, allowing one pixel for the line.
-        for(const x of [right,right+1,right-1]){
-            const c=img.rgb(x,active.row-1);
-            if((c===CYAN||c===RED)&&img.rgb(x,active.row+1)===c&&
-                (img.rgb(x,active.row-2)===c||img.rgb(x,active.row+2)===c))return active.value;
-        }
+        if(targetHit===stopHit)return;
+        if(targetHit)return {exitCandidate:target,exitReason:"仓位图显示触及初始止盈"};
+        if(stopHit)return {exitCandidate:stop,exitReason:"仓位图显示触及初始止损"};
     }
 
     // Compare the complete toolbar word with locally rendered contract names.
@@ -227,18 +411,12 @@ const LabTradeImage=(()=>{
         if(scores[0]?.best<threshold&&(!scores[1]||scores[1].best-scores[0].best>margin))return scores[0].text;
     }
 
-    function read(imageData,symbols=[]){
-        const img=pixels(imageData),box=position(img,labels(img));
-        const fields={},warnings=[],result={fields,warnings};
-        if(!box){
-            warnings.push("未定位到完整仓位框，请选中仓位工具后粘贴原尺寸浅色截图。");
-            return result;
+    function readTimes(img,box,result){
+        const {fields,warnings}=result;
+        if(!box.from){
+            warnings.push("未选中仓位，时间请手填");
+            return;
         }
-        const symbol=matchText(img,words(img,5,Math.min(img.w-5,380),2,Math.min(160,img.h-11)),
-            symbols.filter(s=>/^[A-Z0-9]{1,16}USDT\.P$/.test(s)),
-            ["bold 14px Segoe UI","bold 13px Microsoft YaHei","bold 13px Arial","bold 14px Trebuchet MS"]);
-        if(symbol)fields.symbol=symbol;
-        else warnings.push("请核对标的");
         const start=timestamp(img,box.from),end=timestamp(img,box.to);
         if(start&&end&&start<=end){
             fields.entry_time=start;
@@ -248,15 +426,30 @@ const LabTradeImage=(()=>{
             if(zone)result.timeZone=zone;
             else warnings.push("请核对图表时区");
         }else warnings.push("未读清两端时间");
-        const entry=price(img,box.entry),stop=price(img,box.stop),target=price(img,box.target);
-        const unit=(target-stop)/(box.target.y-box.stop.y);
-        if(!entry||!stop||!target||!(unit<0)||(target-entry)*(stop-entry)>=0||
-            Math.abs((entry-stop)/unit-(box.entry.y-box.stop.y))>2){
+    }
+
+    function read(imageData,symbols=[]){
+        const img=pixels(imageData),tags=labels(img);
+        const box=position(img,tags)||unselected(img,tags);
+        const fields={},warnings=[],result={fields,warnings};
+        if(!box){
+            warnings.push("未定位到唯一完整仓位框，请保留左图价格轴和完整仓位后重试。");
+            return result;
+        }
+        const symbol=matchText(img,words(img,5,Math.min(img.w-5,380),2,Math.min(160,img.h-11)),
+            symbols.filter(s=>/^[A-Z0-9]{1,16}USDT\.P$/.test(s)),
+            ["bold 14px Segoe UI","bold 13px Microsoft YaHei","bold 13px Arial","bold 14px Trebuchet MS"]);
+        if(symbol)fields.symbol=symbol;
+        else warnings.push("请核对标的");
+        readTimes(img,box,result);
+        const plan=readPlan(img,box);
+        if(!plan){
             warnings.push("价格与仓位框无法校验，请手填价格和方向");
             return result;
         }
+        const {entry,stop,target}=plan;
         Object.assign(fields,{entry_price:entry,stop_loss:stop,take_profit:target,direction:Number(target)>Number(entry)?"做多":"做空"});
-        if(start&&end&&start<=end)result.exitCandidate=trailingStop(img,box,Number(entry),unit);
+        Object.assign(result,suggestExit(img,box,plan));
         return result;
     }
     return {read};

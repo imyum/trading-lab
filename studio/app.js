@@ -1314,7 +1314,7 @@ function edit(x,symbol){
         grid("trio",...Object.entries(fields).map(([k,v])=>field(v,k==="risk"?inp(k,x?d.risk:db.wallet.risk,"text","readonly"):inp(k,d[k])))),
         '<div id="imageReadout" role="status" hidden></div>',
         review.fields,
-        field("上传或 Ctrl+V 粘贴 · 单张自动识别仓位框并补空项 · 每张 ≤ 10 MB",inp("images","","file",'accept="image/*" multiple')),
+        field("上传或 Ctrl+V 粘贴 · 单张可识别未选中的仓位，识别时间需选中 · 每张 ≤ 10 MB",inp("images","","file",'accept="image/*" multiple')),
         '<div class="row" id="attachments"></div>',
         row(btn("取消",()=>panel.close()),btn("保存订单",async ev=>{
             if(photos.some(p=>!p.data))return toast("截图读取中");
@@ -1346,7 +1346,7 @@ function edit(x,symbol){
     }
     pending.addEventListener("change",showOffer);
     exit.addEventListener("input",showOffer);
-    function applyImage({fields:values,warnings,exitCandidate,timeZone}){
+    function applyImage({fields:values,warnings,exitCandidate,exitReason,timeZone}){
         if(values.symbol&&!defaultSymbol&&val("symbol").trim()&&val("symbol").trim()!==values.symbol){
             status("截图标的 "+values.symbol+" 与已填标的不同，已保留附件，未补入订单数据。");
             return;
@@ -1369,13 +1369,16 @@ function edit(x,symbol){
         if(conflicts.length)warnings.unshift("已保留原值，请核对"+conflicts.join("、"));
         status([filled.length?"已补入"+filled.join("、"):"",...warnings].filter(Boolean).join("。")||"与已有字段一致");
         if(readout.getBoundingClientRect().bottom<panel.getBoundingClientRect().top)readout.scrollIntoView({block:"center"});
-        if(!exitCandidate||conflicts.some(n=>[names.symbol,names.direction,names.exit_time].includes(n)))return;
+        if(!exitCandidate||conflicts.length)return;
+        const planKeys=["symbol","direction","entry_price","stop_loss","take_profit"];
+        if(values.exit_time)planKeys.push("exit_time");
+        const snapshot=planKeys.map(k=>val(k).trim());
         offer=document.createElement("button");
         offer.type="button";offer.className="green";
-        offer.textContent="采用平仓价 "+exitCandidate+" · 结束 K 线触及移动止损";
+        offer.textContent="采用平仓价 "+exitCandidate+" · "+exitReason+"，请核对";
         offer.onclick=()=>{
-            if(["symbol","direction","exit_time"].some(k=>values[k]&&values[k]!==$("#"+k).value)){
-                toast("标的、方向或结束时间已修改，请手填平仓价");
+            if(planKeys.some((k,i)=>val(k).trim()!==snapshot[i])){
+                toast("订单信息已修改，请手填平仓价");
                 return;
             }
             if(!pending.checked&&!exit.value.trim()&&photos.includes(source))exit.value=exitCandidate;

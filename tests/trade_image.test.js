@@ -12,7 +12,7 @@ const glyphs={
     4:"-----## ----### ---#### ---#### --##-## -##--## -###### -----## -----##",
 };
 const cyan=0x00bcd4,red=0xf23645,white=0xffffff;
-function chart({short=false,touched=true,stopHandle=true,wrongScale=false}={}){
+function chart({short=false,touched=true,stopHandle=true,wrongScale=false,selected=true,compact=false,exitY,brokenTime=false,lineStart=300}={}){
     const width=640,height=400,data=new Uint8ClampedArray(width*height*4).fill(255);
     function fill(x,y,w,h,c){
         for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)data.set([c>>16,c>>8&255,c&255,255],4*(j*width+i));
@@ -28,13 +28,17 @@ function chart({short=false,touched=true,stopHandle=true,wrongScale=false}={}){
     }
     function label(y,bg,text){
         const c=bg===cyan?0:white;
-        fill(570,y-9,60,19,bg);
+        if(compact){
+            fill(570,y-8,58,17,bg);
+            fill(628,y-6,2,13,bg);
+            y--;
+        }else fill(570,y-9,60,19,bg);
         digits(570,y-4,text,[7,14,25,31,38,48],c);
         fill(592,y+3,2,4,c);fill(615,y+3,2,2,c);
     }
-    for(const [x,time] of [[100,"202401012300"],[400,"202401020100"]]){
+    if(selected)for(const [x,time] of [[100,"202401012300"],[400,"202401020100"]]){
         fill(x-71,359,143,22,0x2962ff);
-        digits(x-71,365,time,[35,41,48,54,65,71,81,88,105,111,122,128],white);
+        if(!brokenTime)digits(x-71,365,time,[35,41,48,54,65,71,81,88,105,111,122,128],white);
         for(const dx of [62,79])fill(x-71+dx,370,2,1,white);
         for(const dy of [3,8])fill(x+48,365+dy,2,2,white);
         handle(x,180);
@@ -42,12 +46,23 @@ function chart({short=false,touched=true,stopHandle=true,wrongScale=false}={}){
     label(180,0x808080,"220000");
     label(60,short?red:cyan,wrongScale?"230000":"240000");
     label(300,short?cyan:red,"200000");
-    if(stopHandle||!short)handle(100,60);
-    if(stopHandle||short)handle(100,300);
+    if(selected){
+        if(stopHandle||!short)handle(100,60);
+        if(stopHandle||short)handle(100,300);
+    }else{
+        fill(100,60,300,120,short?0xfcd7da:0xd9f5f9);
+        fill(100,181,300,120,short?0xccf2f6:0xfde1e3);
+        fill(100,180,300,1,0x808080);
+        fill(280,180,95,1,0x8d8273);
+    }
     label(90,short?cyan:red,"230000");
     const stopY=short?240:120;
+    if(exitY){
+        fill(400,exitY-10,1,20,red);
+        return {width,height,data};
+    }
     label(stopY,0,short?"210000":"230000");
-    fill(300,stopY,269,1,0);
+    fill(lineStart,stopY,569-lineStart,1,0);
     fill(touched?400:410,stopY-10,1,20,short?cyan:red);
     return {width,height,data};
 }
@@ -71,4 +86,30 @@ test("reject missing handles, inconsistent scales and empty images",()=>{
     const empty=chart();
     empty.data.fill(255);
     assert.deepEqual(read(empty).fields,{});
+});
+test("unselected compact tags and a partially obscured seam require no timestamps",()=>{
+    for(const short of [true,false]){
+        const result=read(chart({short,compact:true,selected:false}));
+        assert.deepEqual(result.fields,{direction:short?"做空":"做多",entry_price:"22000.0",
+            stop_loss:short?"24000.0":"20000.0",take_profit:short?"20000.0":"24000.0"});
+        assert.equal(result.exitCandidate,short?"21000.0":"23000.0");
+        assert.match(result.warnings.join(" "),/时间/);
+    }
+});
+test("failed date OCR does not disable the selected position or exit",()=>{
+    const result=read(chart({brokenTime:true}));
+    assert.equal(result.fields.entry_time,undefined);
+    assert.equal(result.exitCandidate,"23000.0");
+});
+test("initial stop and target require price evidence, not just a nearby live quote",()=>{
+    assert.equal(read(chart({selected:false,exitY:300})).exitCandidate,"20000.0");
+    assert.equal(read(chart({selected:false,exitY:60})).exitCandidate,"24000.0");
+    assert.equal(read(chart({selected:false,exitY:90})).exitCandidate,undefined);
+    assert.equal(read(chart({selected:false,touched:false})).exitCandidate,undefined);
+    assert.equal(read(chart({selected:false,wrongScale:true})).fields.entry_price,undefined);
+});
+test("a black line starting well after the closing candle is unrelated",()=>{
+    for(const selected of [true,false]){
+        assert.equal(read(chart({selected,lineStart:450})).exitCandidate,undefined);
+    }
 });
