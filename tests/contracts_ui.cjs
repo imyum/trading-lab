@@ -93,6 +93,10 @@ const assert=require("node:assert/strict");
         await shot("day");
         for(const [period,red,n] of [["周","250",6],["月","200",4]]){
             await choose("calendarPeriod",period);
+            if(period==="月"){
+                assert.equal(await el(".chosen").getAttribute("data-date"),"2026-02-01");
+                await el('.by-month [data-date="2026-01-01"]').click();
+            }
             await check(red,n);
             await shot(period==="周"?"week":"month");
         }
@@ -103,7 +107,25 @@ const assert=require("node:assert/strict");
             await shot("overview-"+width);
         }
         await el(".overview .period.has-cash").last().click();
-        await el("#panel tbody tr").first().waitFor();
+        await el("#period-detail tbody tr").first().waitFor();
+        assert.equal(await el("#panel[open]").count(),0);
+        assert.equal(await el("#period-detail tbody tr").count(),2);
+        await p.emulateMedia({reducedMotion:"reduce"});
+        await click("返回所选周期");
+        await p.evaluate(()=>window.scrollTo(0,0));
+        for(const period of ["周","月"]){
+            await choose("calendarPeriod",period);
+            for(const width of [940,1100,1430]){
+                await p.setViewportSize({width,height:760});
+                assert.ok(await el("body").evaluate(e=>e.scrollWidth<=e.clientWidth));
+                assert.ok(await el(".period-stats").evaluate(e=>e.scrollWidth<=e.clientWidth));
+            }
+            await el(".overview .period.has-cash").first().click();
+            await check(period==="周"?"250":"200",period==="周"?6:4);
+            assert.equal(await el("#panel[open]").count(),0);
+            await click("返回所选周期");
+            await p.evaluate(()=>window.scrollTo(0,0));
+        }
         assert.deepEqual(errors,[]);
         console.log("Mixed contracts and cash calendar passed");
     }finally{await browser.close();}

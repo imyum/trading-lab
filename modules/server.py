@@ -169,6 +169,13 @@ class Journal:
                     if body["size"] not in (20, 50, 100):
                         raise ValueError("无效分页大小")
                     prefs["size"] = body["size"]
+                if "columnOrder" in body:
+                    order = body["columnOrder"]
+                    if (not isinstance(order, list) or len(order) > 100 or
+                            not all(isinstance(k, str) and k.isidentifier() and len(k) <= 64 for k in order) or
+                            len(set(order)) != len(order)):
+                        raise ValueError("订单列顺序无效")
+                    prefs["columnOrder"] = order
                 atomic_write(self.store.root / "studio-preferences.json", encode(prefs))
                 return prefs
             if action in ("wallet", "wallet-preview"):

@@ -49,6 +49,24 @@ class Studio(unittest.TestCase):
                 with local_server(root / name) as url, urlopen(url + "snapshot", timeout=5) as response:
                     self.assertEqual(json.load(response)["preferences"], prefs)
 
+    def test_column_order_is_per_library_and_validated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            order = ["serial", "net", "symbol"]
+            with local_server(root / "one") as url:
+                def save(**values):
+                    req = Request(url + "preferences", json.dumps(values).encode(), {"X-Trading-Lab": "studio"})
+                    return json.load(urlopen(req, timeout=5))
+                save(size=20)
+                self.assertEqual(save(columnOrder=order)["size"], 20)
+                for bad in (None, ["x", "x"], ["x-y"], [1], ["x"*65], ["x"+str(i) for i in range(101)]):
+                    with self.assertRaises(HTTPError):
+                        save(columnOrder=bad)
+            for name, expected in (("one", order), ("two", [])):
+                with local_server(root / name) as url:
+                    prefs = json.load(urlopen(url+"snapshot", timeout=5))["preferences"]
+                    self.assertEqual(prefs.get("columnOrder", []), expected)
+
     def test_saved_columns_follow_library_across_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

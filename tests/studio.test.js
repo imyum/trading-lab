@@ -1,6 +1,43 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {annualSharpe,stats,split,compareGroups,simulate,excursion,aggregate,normalize}=require("../studio/analytics.js");
+const {costSummary,costBands,sideSummary,walletIndex,rangeSummary,streakRanges}=require("../studio/analytics.js");
+test("Cost totals use amounts, band edges include the lower bound",()=>{
+    const a=[{fees:.3,slippage:.2,risk:5,net:4,gross:4.5},{fees:1.2,slippage:.3,risk:20,net:6,gross:7.5}];
+    a.forEach(x=>{x.cost=(x.fees+x.slippage)/x.risk;x.r=x.net/x.risk;});
+    assert.deepEqual(costSummary(a),{total:2,fees:1.5,slip:.5,feeShare:.75,gross:12,net:10});
+    assert.equal(costSummary([]).feeShare,null);
+    assert.deepEqual(costBands(a,"USDT").map(x=>x.name),["0.50–<1.00 USDT","1.00–<2.00 USDT"]);
+    assert.deepEqual(costBands(a,"R").map(x=>x.rows[0]),[a[1],a[0]]);
+    assert.deepEqual(costBands([0,.49999,.5,.99999,1,1.99999,2].map(fees=>({fees,slippage:0,r:1})),"USDT").map(x=>x.n),[2,2,2,1]);
+});
+test("Directional totals include flat trades and don't depend on market coverage",()=>{
+    const a=[6,-2,0].map(net=>({direction:"做多",net}));
+    assert.deepEqual(sideSummary(a,"做多"),{n:3,w:1,l:1,flat:1,wr:1/3,gain:6,loss:-2,net:4});
+    assert.equal(sideSummary(a,"做空").wr,null);
+});
+test("R ranges use wallet endpoints but isolate transfers and filtered trades",()=>{
+    const a=[-50,-30,10].map((net,i)=>({net,r:net/10,id:i,sequence:[1,3,5][i]}));
+    const entries=[{balance:1000},{kind:"trade",id:0,amount:-50,balance:950},
+        {kind:"withdraw",amount:-300,balance:650},{kind:"trade",id:1,amount:-30,balance:620},
+        {kind:"trade",id:9,amount:12,balance:632},{kind:"trade",id:2,amount:10,balance:642}];
+    const index=walletIndex(a,entries);
+    assert.deepEqual(rangeSummary(index,0,2),{start:0,end:2,r:-8,net:-80,before:1000,after:620,
+        deposits:0,withdrawals:300,otherNet:0,status:"ok"});
+    assert.equal(rangeSummary(index,0,3).otherNet,12);
+    assert.equal(rangeSummary(index,1,2).before,950);
+    assert.equal(rangeSummary(index,1,2,"streak").before,650);
+    assert.equal(rangeSummary(walletIndex(a.toReversed(),entries),0,3).status,"reordered");
+    assert.equal(rangeSummary(walletIndex(a,[]),0,3).status,"missing");
+    assert.deepEqual(streakRanges([1,1,0,1,1,-1,-2].map(net=>({net}))),{win:{start:3,end:5},loss:{start:5,end:7}});
+});
+test("Maximum R loss and maximum cash loss can occur in different periods",()=>{
+    const a=[-10,15,-20].map((net,i)=>({net,r:[-2,3,-1][i],end:i,id:i,sequence:i+1}));
+    const index=walletIndex(a,[{balance:100},...a.map(x=>({kind:"trade",id:x.id,amount:x.net,balance:[90,105,85][x.id]}))]);
+    const [max,current]=stats(a).episodes;
+    assert.equal(rangeSummary(index,max.start,max.low).net,-10);
+    assert.equal(rangeSummary(index,current.start,a.length).net,-20);
+});
 test("Position value uses entry notional, including pending quantities before display rounding",()=>{
     const row=(entry_status,quantity,entry_value=null,entry_price="60000")=>normalize({
         inputs:{entry_price,entry_status},calc:{quantity,entry_value,exit_value:99},entry_time:"",exit_time:""

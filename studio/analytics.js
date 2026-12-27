@@ -41,6 +41,68 @@ function curve(rows,field="r"){
     episodes.sort((a,b)=>b.depth-a.depth);
     return {points,episodes,dd:points.length>1?(episodes[0]?.depth??0):null};
 }
+function costSummary(rows){
+    const fees=total(rows,x=>x.fees),slip=total(rows,x=>x.slippage),cost=fees+slip;
+    return {fees,slip,total:cost,feeShare:ratio(fees,cost),gross:total(rows,x=>x.gross),net:total(rows,x=>x.net)};
+}
+function costBands(rows,unit){
+    const cash=unit==="USDT",edges=cash?[.5,1,2]:[.05,.1,.2];
+    const [a,b,c]=edges.map(n=>n.toFixed(2));
+    const bands=["<"+a,a+"–<"+b,b+"–<"+c,"≥"+c].map(name=>({name:name+" "+unit,rows:[]}));
+    for(const x of rows){
+        const value=cash?x.fees+x.slippage:x.cost;
+        const index=edges.filter(edge=>value>=edge-Number.EPSILON*edge*2).length;
+        bands[index].rows.push(x);
+    }
+    return bands.filter(g=>g.rows.length).map(g=>({...g,...stats(g.rows)}));
+}
+function sideSummary(trades,side){
+    const rows=trades.filter(x=>x.direction===side);
+    const wins=rows.filter(x=>x.net>0),losses=rows.filter(x=>x.net<0);
+    return {n:rows.length,w:wins.length,l:losses.length,flat:rows.length-wins.length-losses.length,
+        wr:ratio(wins.length,rows.length),gain:total(wins,x=>x.net),loss:total(losses,x=>x.net),net:total(rows,x=>x.net)};
+}
+function streakRanges(a){
+    const best={win:null,loss:null};
+    let prev,start=0;
+    a.forEach((x,i)=>{
+        const key=x.net>0?"win":x.net<0?"loss":null;
+        if(key!==prev)start=i;
+        prev=key;
+        if(key&&(!best[key]||i+1-start>=best[key].end-best[key].start))best[key]={start,end:i+1};
+    });
+    return best;
+}
+// Curve point i follows i settlements. Wallet sequence may differ after a backfill.
+function walletIndex(rows,entries){
+    const ledger=[];
+    let deposits=0,withdrawals=0,trades=0;
+    for(const e of entries){
+        if(e.kind==="deposit")deposits+=+e.amount;
+        if(e.kind==="withdraw")withdrawals+=Math.abs(+e.amount);
+        if(e.kind==="trade")trades+=+e.amount;
+        ledger.push({balance:e.balance==null?null:+e.balance,deposits,withdrawals,trades});
+    }
+    const points=[{r:0,net:0,breaks:0}];
+    rows.forEach((x,i)=>{
+        const prev=points[i],seq=x.sequence,e=entries[seq];
+        const pos=e?.kind==="trade"&&e.id===x.id?seq:null;
+        points.push({pos,r:prev.r+x.r,net:prev.net+x.net,
+            breaks:prev.breaks+Number(pos==null||(i>0&&(prev.pos==null||pos<=prev.pos)))});
+    });
+    return {ledger,points};
+}
+function rangeSummary(index,start,end,kind="drawdown"){
+    const {ledger,points}=index,first=points[start+1],last=points[end],base=points[start];
+    const fromPeak=kind==="drawdown"&&start>0;
+    const left=ledger[fromPeak?base.pos:first.pos==null?-1:first.pos-1],right=ledger[last.pos];
+    const out={start,end,r:last.r-base.r,net:last.net-base.net,
+        before:left?.balance??null,after:right?.balance??null};
+    if(!Number.isFinite(out.before)||!Number.isFinite(out.after))return {...out,status:"missing"};
+    if(first.pos==null||last.breaks!==(fromPeak?base:first).breaks)return {...out,status:"reordered"};
+    return {...out,status:"ok",deposits:right.deposits-left.deposits,withdrawals:right.withdrawals-left.withdrawals,
+        otherNet:right.trades-left.trades-out.net};
+}
 function calendarWinRate(trades,direction){
     const rows=direction?trades.filter(x=>x.direction===direction):trades;
     return ratio(rows.filter(x=>x.r>0).length,rows.length);
@@ -216,4 +278,5 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={costSummary,costBands,sideSummary,walletIndex,rangeSummary,streakRanges,
+    calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion,aggregate};

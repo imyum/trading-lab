@@ -56,8 +56,30 @@ const assert=require("node:assert/strict");
         await el("#panel[open]").waitFor();
         await p.keyboard.press("Escape");
         const costText=()=>el(".cost-total b").innerText();
-        const costR=await costText();
-        assert.match(costR,/ R$/);
+        const initialCost=await costText();
+        const preview=async name=>{
+            if(process.env.TRADINGLAB_PREVIEW)await p.screenshot({path:process.env.TRADINGLAB_PREVIEW+"/"+name+".png",fullPage:true});
+        };
+        await preview("home");
+        const checkRanges=async (selector,count)=>{
+            const cards=el(selector+" .kpi:has(.balances)");
+            assert.equal(await cards.count(),count);
+            for(const card of await cards.all()){
+                assert.doesNotMatch(await card.innerText(),/全账户余额|净盈亏|峰值至|\d{4}-\d\d-/);
+                assert.match(await card.locator(".range-value").innerText(),/(R|笔)\s*[+-][\d,.]+ U$/);
+                assert.match(await card.locator(".balances").innerText(),/ U\s*→\s*.* U/);
+                assert.ok(await card.evaluate(c=>[".range-value",".balances"].every(s=>{
+                    const row=c.querySelector(s);
+                    return row.scrollWidth<=row.clientWidth&&row.offsetHeight<=Math.ceil(parseFloat(getComputedStyle(row).lineHeight));
+                })));
+            }
+            await cards.first().click();
+            assert.match(await el("#panel").innerText(),/区间净盈亏.*全账户余额/);
+            await p.keyboard.press("Escape");
+        };
+        await checkRanges(".home-summary",1);
+        assert.match(await el(".home-summary .balances").innerText(),/2 笔$/);
+        assert.match(initialCost,/ USDT$/);
         await click("金额");
         const orders=(await (await p.request.get(process.argv[2]+"snapshot")).json()).orders;
         const cost=rows=>rows.reduce((sum,x)=>sum+x.calc.fees+x.calc.slippage,0).toFixed(2)+" USDT";
@@ -68,7 +90,7 @@ const assert=require("node:assert/strict");
         assert.equal(await costText(),cost(orders.filter(x=>x.inputs.direction==="做空")));
         await click("清除筛选");
         await click("净 R");
-        assert.equal(await costText(),costR);
+        assert.equal(await costText(),initialCost);
         await click("滚动 20 笔");
         assert.match(await el(".home-panels .empty").innerText(),/至少需要 20 笔/);
         await click("累计收益");
@@ -140,6 +162,34 @@ const assert=require("node:assert/strict");
             await nav(name);
             assert.equal(await el("h1").innerText(),name);
             assert.doesNotMatch(await el("#page").innerText(),/NaN|undefined/);
+            if(name==="回撤与成本"){
+                assert.equal(await el(".risk-summary .kpi").nth(3).locator("b").innerText(),initialCost);
+                await checkRanges(".risk-summary",3);
+                await preview("risk");
+            }
+            if(name==="交易日历"){
+                await preview("calendar");
+                assert.deepEqual(await el(".period-stat b").allTextContents(),["5 分","66.7%","0.0%"]);
+                const cards=el(".period-stat");
+                assert.match(await cards.first().innerText(),/估算覆盖 4 \/ 4 笔/);
+                for(const [i,side] of ["做多","做空"].entries()){
+                    const card=cards.nth(i+1),rows=orders.filter(x=>x.inputs.direction===side);
+                    const sum=sign=>rows.reduce((v,x)=>v+(x.calc.net*sign>0?x.calc.net:0),0);
+                    const amount=n=>(n>0?"+":"")+n.toFixed(2)+" U";
+                    assert.deepEqual(await card.locator(".period-amounts strong").allTextContents(),[amount(sum(1)),amount(sum(-1))]);
+                    assert.equal(await card.locator(".between:last-child strong").innerText(),amount(sum(1)+sum(-1)));
+                    assert.doesNotMatch(await card.innerText(),/盈利|亏损/);
+                }
+                for(const width of [940,1100,1280]){
+                    await p.setViewportSize({width,height:880});
+                    assert.ok(await cards.evaluateAll(items=>items.every(c=>c.offsetTop===items[0].offsetTop&&
+                        c.offsetHeight<=110&&c.scrollWidth<=c.clientWidth&&
+                        [...c.querySelectorAll(".period-amounts strong")].every(s=>Math.abs(s.offsetTop-c.querySelector("b").offsetTop)<12))));
+                }
+                await el("#period-detail tbody tr").first().click();
+                await el("#panel[open]").waitFor();
+                await p.keyboard.press("Escape");
+            }
             if(name==="规则实验"){
                 await el("#cap").fill("1");
                 await click("重新计算");
@@ -194,11 +244,55 @@ const assert=require("node:assert/strict");
         await p.keyboard.press("Escape");
         await click("显示列");
         assert.equal(await el("#col-symbol").isChecked(),true);
-        await click("恢复全部");
+        await click("恢复全部列");
         await el("#panel").waitFor({state:"hidden"});
         await p.reload();
         await nav("订单管理");
         assert.equal(await el("#page th").count(),columnCount);
+        const dragSymbol=async(cancel=false)=>{
+            const start=await el(".ledger th").nth(3).boundingBox();
+            const target=await el(".ledger th").nth(1).boundingBox();
+            await p.mouse.move(start.x+25,start.y+12);
+            await p.mouse.down();
+            await p.mouse.move(target.x+40,target.y+12,{steps:8});
+            if(cancel)await p.keyboard.press("Escape");
+            await p.mouse.up();
+        };
+        await dragSymbol(true);
+        assert.deepEqual(await el(".ledger th").allTextContents(),headers);
+        await p.route("**/preferences",r=>r.fulfill({status:400,json:{error:"模拟写入失败"}}),{times:1});
+        await dragSymbol();
+        await el("#toast").filter({hasText:"列顺序未保存"}).waitFor();
+        assert.deepEqual(await el(".ledger th").allTextContents(),headers);
+        const saved=p.waitForResponse(r=>r.url().endsWith("/preferences"));
+        await dragSymbol();
+        await saved;
+        await p.reload();
+        await nav("订单管理");
+        assert.deepEqual((await el(".ledger th").allTextContents()).slice(0,4),[headers[0],headers[3],headers[1],headers[2]]);
+        await click("显示列");
+        await el("#col-symbol").uncheck();
+        await click("应用");
+        await el("#panel").waitFor({state:"hidden"});
+        assert.equal(await el(".ledger th").nth(1).innerText(),headers[1]);
+        await click("显示列");
+        await click("恢复全部列");
+        await el("#panel").waitFor({state:"hidden"});
+        assert.equal(await el(".ledger th").nth(1).innerText(),headers[3]);
+        const area=await el(".ledger").boundingBox();
+        const col=await el(".ledger th").nth(2).boundingBox();
+        await p.mouse.move(col.x+30,col.y+10);
+        await p.mouse.down();
+        await p.mouse.move(area.x+area.width-16,col.y+10,{steps:6});
+        await p.waitForFunction(()=>document.querySelector(".ledger").scrollLeft>0);
+        await p.keyboard.press("Escape");
+        await p.mouse.up();
+        await el(".ledger").evaluate(e=>e.scrollLeft=0);
+        await click("显示列");
+        await click("恢复默认顺序");
+        await el("#toast").filter({hasText:"已恢复默认顺序"}).waitFor();
+        await p.keyboard.press("Escape");
+        assert.deepEqual(await el(".ledger th").allTextContents(),headers);
         const download=p.waitForEvent("download");
         await click("导出分析 CSV");
         const csv=require("node:fs").readFileSync(await (await download).path(),"utf8").split("\r\n");
@@ -213,7 +307,10 @@ const assert=require("node:assert/strict");
         await p.route("**/sync",route=>route.fulfill({status:502,contentType:"text/html",body:"<!DOCTYPE html>"}));
         await click("同步 OKX 行情");
         await el("#syncStatus").filter({hasText:"HTTP 502"}).waitFor();
-        assert.equal(await el("#page tbody tr").first().getByText("记录分钟").count(),1);
+        assert.equal(await el("#page th").getByText("行情",{exact:true}).count(),0);
+        assert.doesNotMatch(await el("#page tbody tr").first().innerText(),/记录分钟|前一分钟/);
+        await el(".hold-summary").click();
+        assert.equal(await el("#panel[open]").count(),0);
         await nav("订单管理");
         await click("新增订单");
         assert.equal(await el("#notes,#next").count(),0);
