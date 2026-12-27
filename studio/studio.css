@@ -61,6 +61,9 @@ header small{display:block;margin-top:3px}
 .card>.between>h2{letter-spacing:.2px}
 .card>.between>button.flat{color:var(--green);font-weight:600}
 .card>.between:first-child{margin-bottom:15px}
+.calendar-summary{margin-left:auto;justify-content:flex-end;column-gap:16px}
+.calendar-summary>span{white-space:nowrap}
+dialog .calendar-summary{margin-bottom:12px}
 .kpi{position:relative;overflow:hidden;padding:16px 19px}
 .kpi b,.big{display:block;font-size:clamp(24px,2.1vw,34px);letter-spacing:-1px;font-weight:650;line-height:1.45}
 .kpi b{margin:5px 0 3px}

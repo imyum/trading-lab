@@ -132,6 +132,15 @@ test("Annual Sharpe handles negative, flat and unavailable returns",()=>{
     assert.ok(Math.abs(annualSharpe(rows,balances).value+Math.sqrt(365/2))<1e-10);
 });
 
+test("Calendar direction rates count break-even trades and distinguish zero from no sample",()=>{
+    const {calendarWinRate}=require("../studio/analytics.js");
+    const rows=[{direction:"做多",r:2},{direction:"做多",r:0},{direction:"做空",r:-1}];
+    assert.equal(calendarWinRate(rows,"做多"),.5);
+    assert.equal(calendarWinRate(rows,"做空"),0);
+    assert.equal(calendarWinRate(rows.slice(0,2),"做空"),null);
+    assert.equal(calendarWinRate([],"做多"),null);
+    assert.equal(calendarWinRate(rows),1/3);
+});
 test("Calendar percentage uses prior account close, even for filtered samples",()=>{
     const {calendarTotals}=require("../studio/analytics.js");
     const rows=[{close:"2025-02-01",net:10,r:2},{close:"2025-02-02",net:-20,r:-2}];

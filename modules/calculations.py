@@ -19,6 +19,7 @@ class Result:
     exit_type: str | None = None
     risk: Decimal | None = None
     price_risk: Decimal | None = None
+    price_reward: Decimal | None = None
     stop_ratio: Decimal | None = None
     quantity: Decimal | None = None
     entry_value: Decimal | None = None
@@ -67,13 +68,14 @@ def calculate(trade: Trade) -> Result:
     with localcontext() as ctx:
         ctx.prec = 160
         price_risk = abs(entry - stop) if entry is not None and stop is not None else None
+        price_reward = abs(take - entry) if entry is not None and take is not None else None
         stop_ratio = price_risk / entry if price_risk is not None else None
-        planned_rr = abs(take - entry) / price_risk if take is not None and price_risk is not None else None
+        planned_rr = price_reward / price_risk if price_reward is not None and price_risk is not None else None
         quantity = risk / price_risk if risk is not None and price_risk is not None else None
         if trade.inputs.entry_status == PENDING_ENTRY:
             return Result(
                 status=PENDING_ENTRY, entry_time=entry_time, exit_time=exit_time,
-                duration=duration, exit_reason=exit_reason, risk=risk, price_risk=price_risk,
+                duration=duration, exit_reason=exit_reason, risk=risk, price_risk=price_risk, price_reward=price_reward,
                 stop_ratio=stop_ratio, planned_rr=planned_rr, quantity=quantity, gross=Decimal(0), net=Decimal(0),
             )
         entry_value = entry * quantity if quantity is not None else None
@@ -107,7 +109,7 @@ def calculate(trade: Trade) -> Result:
     return Result(
         status=status, entry_time=entry_time, exit_time=exit_time, duration=duration,
         exit_reason=exit_reason, entry_type=entry_type, exit_type=exit_type, risk=risk,
-        price_risk=price_risk, stop_ratio=stop_ratio, quantity=quantity, entry_value=entry_value,
+        price_risk=price_risk, price_reward=price_reward, stop_ratio=stop_ratio, quantity=quantity, entry_value=entry_value,
         exit_value=exit_value, planned_rr=planned_rr, gross=gross, entry_fee=entry_fee,
         exit_fee=exit_fee, entry_slippage=entry_slippage, exit_slippage=exit_slippage,
         fees=fees, slippage=slippage, net=net, net_r=net_r,

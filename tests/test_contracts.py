@@ -126,6 +126,25 @@ class ContractTests(TestCase):
         with patch("modules.contracts.urlopen", return_value=self.page(symbols, id=98765)):
             self.j.update("sync-watchlist", {})
 
+    def test_automatic_sync_only_fetches_requested_order_days(self):
+        self.order("BTCUSDT.P")
+        self.order("ETHUSDT.P")
+        inst, start = self.j.snapshot()["days"][0]
+        def prices(a, b, code):
+            self.assertEqual(code, inst)
+            self.assertTrue(start <= a < b <= start + DAY)
+            return [[t, 100, 101, 99, 100] for t in range(a, b, MINUTE)]
+        body = {"days": [[inst, start], [inst, start], [inst, start - DAY]]}
+        with patch("modules.market.pages", side_effect=prices) as fetch:
+            result = self.j.update("sync", body)
+            self.assertEqual(len(result["series"][inst]), 1440)
+            self.assertEqual(result["series"]["ETH-USDT-SWAP"], [])
+            fetch.reset_mock()
+            self.assertEqual(self.j.update("sync", body), result)
+            fetch.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.j.update("sync", {"days": [None]})
+
     def test_local_day_cache_and_isolation(self):
         self.order("ETHUSDT.P")
         self.order("OKX:ETHUSDT.P")

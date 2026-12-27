@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 import sys
 
@@ -26,5 +27,5 @@ if __name__ == "__main__":
                             "99", str(102 + i % 3), "5")
             trades.append(Trade(str(uuid4()), inputs, rates, start.isoformat(), end.isoformat()))
         store._write_trades(trades)
-        with local_server(data) as url:
+        with patch("modules.market.pages", side_effect=OSError("offline")), local_server(data) as url:
             run(["node", "tests/optimizer_ui.cjs", url], check=True)

@@ -12,12 +12,26 @@ from unittest.mock import patch
 from PIL import Image
 
 from modules.market import DAY, MINUTE, candles, pages, required_days
-from modules.orders import Inputs
-from modules.server import local_server
+from modules.orders import Inputs, PENDING_ENTRY, Rates, Trade, zone
+from modules.server import local_server, serialize
 from modules.storage import Storage
 
 
 class Studio(unittest.TestCase):
+    def test_order_price_gaps(self):
+        cases = [
+            (Inputs(direction="做多", entry_price="100", take_profit="120.00", stop_loss="95"), ["20", "5"]),
+            (Inputs(direction="做空", entry_price="0.30000001", take_profit="0.3",
+                    stop_loss="0.4", entry_status=PENDING_ENTRY), ["0.00000001", "0.09999999"]),
+            (Inputs(entry_price="100", take_profit="110"), ["10", None]),
+            (Inputs(entry_price="100", stop_loss="95"), [None, "5"]),
+            (Inputs(take_profit="110", stop_loss="90"), [None, None]),
+        ]
+        for inputs, expected in cases:
+            with self.subTest(inputs=inputs):
+                trade = Trade("sample", inputs, Rates(), "", "")
+                self.assertEqual(serialize(trade, zone("UTC"))["priceGap"], expected)
+
     def test_sidebar_preferences_and_desktop_icon(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

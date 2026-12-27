@@ -75,6 +75,15 @@ const assert=require("node:assert/strict");
             await nav("交易日历");
         }
         assert.equal(await el(".calendar-controls tl-choice").count(),2);
+        const checkSummary=async root=>{
+            const summary=el(root+" .calendar-summary");
+            assert.deepEqual(await summary.locator("span").evaluateAll(items=>items.map(i=>i.firstChild.textContent.trim())),
+                ["净盈亏","出金","充值","做多胜率","做空胜率"]);
+            if(!process.argv[3]){
+                assert.deepEqual((await summary.locator("b").allTextContents()).slice(-2),["100.0%","—"]);
+            }
+        };
+        await checkSummary("#page");
         assert.equal(await p.getByRole("button",{name:"查看",exact:true}).count(),0);
         await shot("days");
         const current=await el("#month .tl-select").innerText();
@@ -132,6 +141,7 @@ const assert=require("node:assert/strict");
         await shot("all-days");
         await el(".overview button.period").first().click();
         await el("#panel tbody tr").first().waitFor();
+        await checkSummary("#panel");
         await p.keyboard.press("Escape");
         await choose("calendarPeriod","周");
         const weeks=await el(".overview .period").evaluateAll(a=>a.map(b=>b.dataset.date));
@@ -143,9 +153,11 @@ const assert=require("node:assert/strict");
         await choose("month",current.slice(0,4)+" 年");
         await choose("calendarPeriod","周");
         assert.ok(await el(".by-week .period").count()>=4);
+        await checkSummary("#page");
         await shot("weeks");
         await choose("calendarPeriod","月");
         assert.equal(await el(".by-month .period").count(),12);
+        await checkSummary("#page");
         assert.match(await el("#month .tl-select").innerText(),/^\d{4} 年$/);
         await shot("months");
         if(!process.argv[3]){

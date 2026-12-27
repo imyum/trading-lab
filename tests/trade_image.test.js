@@ -12,7 +12,7 @@ const glyphs={
     4:"-----## ----### ---#### ---#### --##-## -##--## -###### -----## -----##",
 };
 const cyan=0x00bcd4,red=0xf23645,white=0xffffff;
-function chart({short=false,touched=true,stopHandle=true,wrongScale=false,selected=true,compact=false,exitY,brokenTime=false,lineStart=300}={}){
+function chart({short=false,touched=true,stopHandle=true,wrongScale=false,selected=true,compact=false,exitY,brokenTime=false,lineStart=300,shift=0}={}){
     const width=640,height=400,data=new Uint8ClampedArray(width*height*4).fill(255);
     function fill(x,y,w,h,c){
         for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)data.set([c>>16,c>>8&255,c&255,255],4*(j*width+i));
@@ -43,9 +43,9 @@ function chart({short=false,touched=true,stopHandle=true,wrongScale=false,select
         for(const dy of [3,8])fill(x+48,365+dy,2,2,white);
         handle(x,180);
     }
-    label(180,0x808080,"220000");
+    label(180-shift,0x808080,"220000");
     label(60,short?red:cyan,wrongScale?"230000":"240000");
-    label(300,short?cyan:red,"200000");
+    label(300+shift,short?cyan:red,"200000");
     if(selected){
         if(stopHandle||!short)handle(100,60);
         if(stopHandle||short)handle(100,300);
@@ -71,6 +71,26 @@ test("read dates across midnight and ignore a live red price",()=>{
     assert.deepEqual(result.fields,{entry_time:"2024-01-01T23:00:00",exit_time:"2024-01-02T01:00:00",
         entry_price:"22000.0",take_profit:"24000.0",stop_loss:"20000.0",direction:"做多"});
     assert.equal(result.exitCandidate,"23000.0");
+});
+test("displaced price labels preserve both times and use handle geometry for prices",()=>{
+    for(const short of [true,false]){
+        const result=read(chart({short,shift:15}));
+        assert.deepEqual(result.fields,read(chart({short})).fields);
+        assert.equal(result.exitCandidate,short?"21000.0":"23000.0");
+    }
+    const invalid=read(chart({wrongScale:true,shift:10}));
+    assert.deepEqual(invalid.fields,{entry_time:"2024-01-01T23:00:00",exit_time:"2024-01-02T01:00:00"});
+    assert.deepEqual(read(chart({shift:10,stopHandle:false})).fields,{});
+});
+test("missing prices do not invalidate the selected interval, but extra time labels do",()=>{
+    const image=chart();
+    for(let y=0;y<image.height;y++)image.data.fill(255,4*(y*image.width+570),4*(y+1)*image.width);
+    assert.deepEqual(read(image).fields,{entry_time:"2024-01-01T23:00:00",exit_time:"2024-01-02T01:00:00"});
+    for(let y=359;y<381;y++){
+        const offset=4*y*image.width;
+        image.data.copyWithin(offset+4*179,offset+4*29,offset+4*172);
+    }
+    assert.equal(read(image).fields.entry_time,undefined);
 });
 test("short position with cyan live price",()=>{
     const result=read(chart({short:true}));

@@ -119,13 +119,15 @@ const LabTradeImage=(()=>{
 
     function handle({rgb},x,y){
         const blue=c=>c>=0&&(c&255)>190&&(c>>16)<80&&(c>>8&255)<130;
-        return [-6,6].every(d=>blue(rgb(x+d,y))&&blue(rgb(x,y+d)));
+        // Reject white text on blue toolbar buttons above the chart.
+        return rgb(x,y)===0xffffff&&[-3,3].every(d=>rgb(x+d,y)===0xffffff&&rgb(x,y+d)===0xffffff&&
+            blue(rgb(x+2*d,y))&&blue(rgb(x,y+2*d)));
     }
 
     function position(img,tags){
         const times=tags.filter(t=>t.color===BLUE).sort((a,b)=>a.x-b.x);
         const [from,to]=times;
-        if(!to||from.y!==to.y)return;
+        if(times.length!==2||from.y!==to.y)return;
         const left=from.x+Math.floor(from.width/2),right=to.x+Math.floor(to.width/2);
         // Reject a selection in a secondary chart beyond a vertical divider.
         for(let x=100;x<left;x++){
@@ -136,15 +138,30 @@ const LabTradeImage=(()=>{
                 if(consecutive>from.y*.6)return;
             }
         }
+        // Crowded price tags shift vertically. The four drawing handles stay
+        // on the actual levels, independently of where the text is printed.
+        const levels=[];
+        for(let y=6;y<from.y-from.height/2;y++)if(handle(img,left,y))levels.push(y);
+        const [top,middle,bottom]=levels;
+        if(levels.length!==3||!handle(img,right,middle))return;
         // Anchor to the first price scale after the selected interval, never a later pane.
         const axis=tags.filter(t=>t.color!==BLUE&&t.x>right&&t.y<from.y).sort((a,b)=>a.x-b.x);
-        const entry=axis.find(t=>t.color===GRAY&&handle(img,left,t.y)&&handle(img,right,t.y));
-        if(!entry)return;
-        const scale=axis.filter(t=>t.x===entry.x);
-        const edge=color=>scale.find(t=>t.color===color&&handle(img,left,t.y));
-        const target=edge(CYAN),stop=edge(RED);
-        if(!target||!stop||(target.y-entry.y)*(stop.y-entry.y)>=0)return;
-        return {left,right,from,to,entry,target,stop,scale};
+        const scale=axis.filter(t=>t.x===axis[0].x);
+        const candidates=(color,y)=>scale.filter(t=>t.color===color&&Math.abs(y-t.y)<=2*t.height)
+            .map(t=>({...t,tagY:t.y,y}));
+        const shapes=[];
+        for(const entry of candidates(GRAY,middle)){
+            for(const [tp,sl] of [[top,bottom],[bottom,top]]){
+                for(const target of candidates(CYAN,tp)){
+                    for(const stop of candidates(RED,sl))
+                        shapes.push({left,right,from,to,entry,target,stop,scale});
+                }
+            }
+        }
+        if(shapes.length===1)return shapes[0];
+        const valid=shapes.filter(box=>readPlan(img,box));
+        // Missing or ambiguous prices do not invalidate the time pair.
+        return valid.length===1?valid[0]:{from,to};
     }
 
     // Position drawings split at a horizontal grey seam. Candle bodies and
@@ -442,6 +459,10 @@ const LabTradeImage=(()=>{
         if(symbol)fields.symbol=symbol;
         else warnings.push("请核对标的");
         readTimes(img,box,result);
+        if(!box.entry){
+            warnings.push("无法确定唯一价签，请手填价格和方向");
+            return result;
+        }
         const plan=readPlan(img,box);
         if(!plan){
             warnings.push("价格与仓位框无法校验，请手填价格和方向");

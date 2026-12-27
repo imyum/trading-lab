@@ -41,9 +41,13 @@ function curve(rows,field="r"){
     episodes.sort((a,b)=>b.depth-a.depth);
     return {points,episodes,dd:points.length>1?(episodes[0]?.depth??0):null};
 }
+function calendarWinRate(trades,direction){
+    const rows=direction?trades.filter(x=>x.direction===direction):trades;
+    return ratio(rows.filter(x=>x.r>0).length,rows.length);
+}
 function calendarTotals(trades,balances,start){
     const net=total(trades,x=>x.net),base=Number(balances[start]);
-    return {trades,net,r:total(trades,x=>x.r),base,wr:ratio(trades.filter(x=>x.r>0).length,trades.length),rate:base>0&&trades.length?net/base*100:null};
+    return {trades,net,r:total(trades,x=>x.r),base,wr:calendarWinRate(trades),rate:base>0&&trades.length?net/base*100:null};
 }
 // Daily realized returns, including zero-return calendar days between settlements.
 function annualSharpe(rows,balances){
@@ -174,7 +178,7 @@ function excursion(x,market){
     let fill=null;
     for(let t=a;t<=b;t+=MIN){
         const bar=market.get(t);
-        if(!bar)return {reason:"分钟线不完整"};
+        if(!bar)return {reason:"分钟线不完整",missingAt:t};
         if(fill==null&&touches(bar,+x.entry_price))fill=t;
     }
     if(fill==null)return {reason:"未触及入场价"};
@@ -212,4 +216,4 @@ function aggregate(bars,step){
     }
     return result;
 }
-if(typeof module!=="undefined")module.exports={calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion,aggregate};
+if(typeof module!=="undefined")module.exports={calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion,aggregate};

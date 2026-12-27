@@ -39,9 +39,17 @@ def encode(obj):
     return json.dumps(obj, ensure_ascii=False, default=str).encode()
 
 
+def gap_text(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def serialize(trade, tz, result=None):
     result = calculate(trade) if result is None else result
     raw = asdict(trade)
+    raw["priceGap"] = [gap_text(result.price_reward), gap_text(result.price_risk)]
     for key in ("entry_time", "exit_time"):
         t = getattr(result, key)
         raw[key] = t.astimezone(tz).replace(tzinfo=None).isoformat() if t else ""
@@ -88,24 +96,35 @@ class Journal:
                                      instrument=instrument(t.inputs.symbol, contracts)) for t in trades],
                         days=required_days(trades, tz, contracts), progress=self.progress, columns=self.read_columns())
 
-    def market(self, sync=False):
+    def market(self, sync=False, requested=None):
         with self.lock:
             tz = zone(self.store.read_settings().time_zone)
             days = required_days(self.store.list_trades(), tz, read_contracts(self.store.root))
+        # Only download requested order days, but return the entire local cache for the view.
+        targets = set(days)
+        if requested is not None:
+            if not isinstance(requested, list) or not all(
+                    isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)
+                    and type(pair[1]) is int for pair in requested):
+                raise ValueError("行情日期无效")
+            targets.intersection_update(map(tuple, requested))
         if sync and not self.sync_lock.acquire(False):
             raise ValueError("行情正在同步中")
         series, errors = {}, []
         try:
-            for i, (inst, start) in enumerate(days):
+            completed = 0
+            for inst, start in days:
                 if self.closing.is_set():
                     break
                 label = f"{inst} {datetime.fromtimestamp(start / 1000, tz):%Y-%m-%d}"
-                if sync:
-                    self.progress = f"{i+1} / {len(days)} · {label}"
+                download = sync and (inst, start) in targets
+                if download:
+                    completed += 1
+                    self.progress = f"{completed} / {len(targets)} · {label}"
                 end = start + DAY
                 files = range(start // DAY, (end - 1) // DAY + 1)
                 try:
-                    rows = candles(self.cache, files, sync, self.closing, inst, (start, end))
+                    rows = candles(self.cache, files, download, self.closing, inst, (start, end))
                 except (OSError, ValueError, HTTPException) as exc:
                     if not sync:
                         raise
@@ -134,7 +153,7 @@ class Journal:
             finally:
                 self.watchlist_lock.release()
         if action == "sync":
-            return self.market(True)
+            return self.market(True, body.get("days"))
         with self.lock:
             if action in ("diary-save", "diary-trash", "diary-photo"):
                 return self.diary.update(action, body)

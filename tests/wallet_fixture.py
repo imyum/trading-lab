@@ -3,6 +3,7 @@ from pathlib import Path
 from shutil import copyfile
 from subprocess import run
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -29,5 +30,5 @@ if __name__ == "__main__":
                 store.save_trade(Inputs(
                     "BTCUSDT.P", "做多", "回调挂单", f"{date}T00:00:00+00:00",
                     f"{date}T01:00:00+00:00", "100", "102", "99", "102", "5"))
-        with local_server(data, cache) as url:
+        with patch("modules.market.pages", side_effect=OSError("offline")), local_server(data, cache) as url:
             run(["node", "tests/wallet_ui.cjs", url, *sys.argv[2:]], check=True)

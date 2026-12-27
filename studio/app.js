@@ -79,6 +79,7 @@ const story=(title,detail,right,fn)=>'<button class="story" '+act(fn)+'>'+row("<
 const table=(headers,contents)=>'<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+contents+'</tbody></table></div>';
 const tr=(values,fn)=>'<tr '+(fn?act(fn):"")+'>'+values.map(x=>'<td>'+x+'</td>').join("")+'</tr>';
 function modal(title,content,wide=false){
+    refreshMarketPanel=null;
     LabPickers.close();stopPlay();scope="panel";actions.panel.clear();
     panel.className=wide?"wide":"";
     panel.innerHTML=row("<h2>"+esc(title)+"</h2>",btn("",()=>panel.close(),"flat","close"))+content();
@@ -105,13 +106,18 @@ document.addEventListener("click",async e=>{
     const id=target.dataset.act,fn=actions[id.split("-")[0]].get(id);
     if(fn)try{await fn(e);}catch(err){toast(err.message);console.error(err);}
 });
-panel.onclose=()=>{actions.panel.clear();stopPlay();};
+panel.onclose=()=>{refreshMarketPanel=null;actions.panel.clear();stopPlay();};
 const nav={home:"复盘总览",market:"行情回放",contracts:"合约管理",compare:"分组对照",behavior:"交易习惯",risk:"回撤与成本",lab:"规则实验",calendar:"交易日历",gallery:"截图复盘",diary:"心得日记",orders:"订单管理",wallet:"钱包记录"};
 const views={home,market:marketPage,compare,behavior,risk,lab,calendar,gallery,orders:ledger,wallet:walletPage};
 let unit="净 R", mode="累计收益", sortKey="start",descending=true,month="",day="",reviewMode="全部";
 async function go(key){
     if(view==="diary"&&(key===view||!await DiaryUI.leave()))return;
     panel.close();view=key;draw();window.scrollTo(0,0);
+    if(key==="market")autoSyncMarket(all);
+}
+function updateExcursion(x){
+    x.exc=excursion(x,markets.get(x.instrument)?.index||new Map());
+    x.hold=x.exc.minutes??null;
 }
 function prepare(){
     all=db.orders.map(normalize);
@@ -121,7 +127,7 @@ function prepare(){
     const ordered=[...all].sort((a,b)=>(a.start??Infinity)-(b.start??Infinity)||chronologyByCreation(a,b));
     ordered.forEach((x,i)=>{
         const meta=db.wallet.details[x.id];
-        x.serial=i+1;x.exc=excursion(x,markets.get(x.instrument)?.index||new Map());x.hold=x.exc.minutes??null;
+        x.serial=i+1;updateExcursion(x);
         x.tier=meta.tier;x.ruleVersion=meta.version;x.sequence=meta.sequence;
         for(const k of ["cumNet","cumR","balance"])x[k]=meta[k]==null?null:+meta[k];
     });
@@ -136,6 +142,7 @@ function setMarket({series}){
     }
 }
 async function load(redraw=true){
+    const first=!db;
     const next=await api("snapshot");
     if(!db||JSON.stringify(next.days)!==JSON.stringify(db.days)){
         setMarket(await api("market"));
@@ -143,6 +150,7 @@ async function load(redraw=true){
     }
     db=next;
     prepare();if(redraw)draw();
+    if(first)autoSyncMarket(all);
 }
 const navGroups=[
     ["交易复盘",["home","market","calendar","gallery","diary"]],
@@ -408,7 +416,9 @@ function orderTable(rows,cols,fn){
 const standard=[["挂单时间",x=>stamp(x.openText)],["标的",x=>esc(x.symbol)],["方向",x=>pill(x.direction||"—",x.direction==="做多"?"pos":"neg")],["入场",x=>esc(x.entry_method)],["结果",x=>pill(x.status,color(x.r))],["净 R",x=>num(x.r)],["净收益",x=>num(x.net)],["出场",x=>esc(x.exit_reason||"—")]];
 const excursionCols=[["等候 min",x=>fmt(x.exc.wait,0)],["持仓 min",x=>fmt(x.exc.minutes,0)],["MFE",x=>num(x.exc.mfe)],["MAE",x=>num(x.exc.mae==null?null:-x.exc.mae)],["回吐 R",x=>fmt(x.exc.gap)],["离场位置",x=>pct(x.exc.position)],["行情",x=>pill(x.exc.match||x.exc.reason,x.exc.match?"":"gold")]];
 function list(title,rows){
+    autoSyncMarket(rows);
     modal(title+" · "+rows.length+" 笔",()=>holdLine(rows,"",false)+orderTable(rows,[...standard,...excursionCols]),true);
+    if(syncing&&rows.some(x=>x.exc.missingAt!=null))refreshMarketPanel=()=>list(title,rows);
 }
 function hitOrders(t,rows,result="全部",direction="全部方向"){
     const shown=rows.filter(x=>(result==="全部"||(result==="盈利"?x.r>0:x.r<=0))&&
@@ -504,7 +514,7 @@ function marketPage(){
     const rows=samples[marketMode];
     return card("行情缓存　"+pill("OKX 永续 · "+markets.size+" 个合约","pos"),'<p>已缓存 '+barCount.toLocaleString()+' 根 1m K 线。按全部订单的合约与日期同步全天行情（'+esc(db.settings.time_zone)+'），跨日逐天补齐，单笔最长 7 天。首个包含入场价的分钟视为估算成交。平仓优先匹配记录分钟，整分记录也检查前一分钟。点击每一行打开四周期回放。</p>',
             grid("row",'<small role="status" id="syncStatus">'+esc(syncStatus)+'</small>',
-                btn(syncing?"同步中…":"同步 OKX 行情",syncMarket,"","sync").replace("<button",syncing?"<button disabled":"<button")))+
+                btn(syncing?"同步中…":"同步 OKX 行情",()=>syncMarket(),"","sync").replace("<button",syncing?"<button disabled":"<button")))+
         kpis(tile("可分析 / 全部",matched.length+" / "+valid.length,missing.length+" 笔未纳入行情统计",()=>list("待核对",missing)),
         tile("平均最大有利波动",fmt(mean(matched,x=>x.exc.mfe))+" R","MFE · 保守下限",()=>list("有利波动",matched)),
         tile("平均最大不利波动",fmt(mean(matched,x=>x.exc.mae))+" R","MAE · 幅度下限",()=>list("不利波动",matched)),
@@ -513,12 +523,33 @@ function marketPage(){
         '<p>接近极值指离场位置 ≥ 90%。等候超过零分钟 '+waited.length+' 笔。MFE、MAE 和回吐不含成本，按完整中间分钟和两端成交价估算。离场位置 =（毛 R + MAE）÷（MFE + MAE），100% 表示保守范围内最优，无法证明真实逐笔极值。撤单触价不代表成交。</p>',
         segments(Object.keys(samples),marketMode,v=>{marketMode=v;draw();})) + excursionReport();
 }
-let syncing=false,syncStatus="",marketMode="全部有效";
-async function syncMarket(){
+let syncing=false,syncStatus="",marketMode="全部有效",refreshMarketPanel=null;
+const retryAfter=new Map();
+let checkAfterSync=false;
+function autoSyncMarket(rows){
+    const now=Date.now(),last=floorMin(now)-MIN,needed=new Map();
+    for(const x of rows){
+        if(x.exc.missingAt==null||x.exc.missingAt>last)continue;
+        const index=markets.get(x.instrument)?.index;
+        for(let t=x.exc.missingAt;t<=Math.min(last,x.end);t+=MIN){
+            if(index?.has(t))continue;
+            const day=Math.floor((t+offset)/86400000)*86400000-offset;
+            const key=x.instrument+":"+day;
+            if((retryAfter.get(key)??0)<=now)needed.set(key,[x.instrument,day]);
+            t=day+86400000-MIN;
+        }
+    }
+    if(!needed.size)return;
+    if(syncing){checkAfterSync=true;return;}
+    void syncMarket([...needed.values()]);
+}
+async function syncMarket(requested){
     if(syncing)return;
     const days=JSON.stringify(db.days);
     if(!db.days.length)return toast("暂无可同步的订单，请检查合约管理、订单日期和跨度");
-    syncing=true;syncStatus="正在检查本地缓存";draw();
+    const targets=requested||db.days;
+    syncing=true;syncStatus=requested?"正在自动补齐分钟线":"正在检查本地缓存";
+    if(view==="market")draw();
     let timer,done=false;
     async function progress(){
         try{
@@ -532,7 +563,7 @@ async function syncMarket(){
     }
     timer=setTimeout(progress,1000);
     try{
-        const rows=await api("sync",{});
+        const rows=await api("sync",requested?{days:requested}:{});
         setMarket(days===JSON.stringify(db.days)?rows:await api("market"));
         const counts=new Map();
         for(const [inst,{bars}] of markets){
@@ -541,7 +572,7 @@ async function syncMarket(){
                 counts.set(key,(counts.get(key)||0)+1);
             }
         }
-        const gaps=db.days.filter(([inst,t])=>t+86400000<=Date.now()&&counts.get(inst+":"+t)!==1440);
+        const gaps=targets.filter(([inst,t])=>t+86400000<=Date.now()&&counts.get(inst+":"+t)!==1440);
         syncStatus="已缓存 "+barCount.toLocaleString()+" 根";
         if(rows.errors.length)syncStatus+=" · "+rows.errors.length+" 项失败："+rows.errors[0];
         else if(gaps.length)syncStatus+=" · "+gaps.length+" 项缺线："+gaps[0][0]+" "+local(gaps[0][1]).slice(0,10);
@@ -551,9 +582,12 @@ async function syncMarket(){
         try{setMarket(await api("market"));}catch{/* Keep the last usable candles. */}
     }finally{
         done=true;clearTimeout(timer);syncing=false;
-        for(const x of all)x.exc=excursion(x,markets.get(x.instrument)?.index||new Map());
-        if(["market","home","compare","behavior","contracts","calendar"].includes(view))draw();
-        if(view!=="market"||panel.open)toast(syncStatus);
+        for(const x of all)updateExcursion(x);
+        for(const [inst,day] of targets)retryAfter.set(inst+":"+day,Date.now()+MIN);
+        if(checkAfterSync){checkAfterSync=false;autoSyncMarket(all);}
+        if(["market","home","compare","behavior","contracts","calendar","orders"].includes(view))draw();
+        if(panel.open)refreshMarketPanel?.();
+        if(!requested&&(view!=="market"||panel.open))toast(syncStatus);
     }
 }
 
@@ -649,10 +683,9 @@ function seek(t){
     replay.until=Math.max(replay.min,Math.min(replay.max,t));paintReplay();
     if(replay.until===replay.max)stopPlay();
 }
-function detail(x,rows=valid){
+function detailMarket(x){
     stopPlay();replay=null;
-    const review=reviewEditor(x.inputs);
-    const i=rows.findIndex(r=>r.id===x.id),e=x.exc;
+    const e=x.exc;
     const source=markets.get(x.instrument);
     const has=x.start!=null&&x.end!=null&&x.end>=x.start&&source?.index.has(floorMin(x.start))&&x.end-x.start<=7*86400000;
     if(has){
@@ -665,8 +698,7 @@ function detail(x,rows=valid){
         stopPlay();seek(t);
         if(t>replay.max)toast("本地行情只到 "+local(replay.max));
     }
-    modal((x.symbol||"未填标的")+"　"+x.direction+" · "+x.entry_method+"　 "+x.id.slice(0,8),()=>{
-        const tool=has?grid("stack",row(
+    const tool=has?grid("stack",row(
             grid("row",...["1m","5m","15m","1h","四图"].map(k=>btn(k,ev=>{
                 tf=k;ev.target.parentElement.querySelectorAll("button").forEach(b=>b.classList.toggle("active",b===ev.target));paintReplay();
             },"chip "+(tf===k?"active":"")))),grid("row",btn("−",()=>{span=Math.min(400,span+25);paintReplay();}),
@@ -679,16 +711,30 @@ function detail(x,rows=valid){
             btn("离场",()=>jump(floorMin(x.end)))+btn("+30m",()=>jump(floorMin(x.end)+30*MIN))+'</div>',
             '<div id="candles"></div>',
             '<p>估算浮动未扣成本。挂 = 记录的挂单时间，入 = 分钟线首次触价，出 = '+esc(e.match||"记录时间")+'。绿圈 / 红圈标记保守估算的最有利 / 最不利价格。虚线标记计划价及离场价。1h 按 UTC 整点聚合，Shift + 滚轮调整可视根数。每步显示该分钟收盘后的行情。</p>'):"";
+    let reason=e.reason;
+    if(e.missingAt!=null){
+        if(e.missingAt>=floorMin(Date.now()))reason="等待分钟线收盘";
+        else reason=syncing?"正在自动补齐分钟线…":"已尝试同步，分钟线仍不完整";
+    }
+    return row('<small>挂单 '+stamp(x.openText)+'　 ·　估算触价 '+local(e.fill)+'　 ·　平仓 / 撤单 '+stamp(x.endText)+'</small>',
+                pill(e.match?"平仓匹配 · "+e.match:reason,e.match?"pos":"gold"))+tool+
+            (e.match?'<div class="outcome">'+kpis(tile("MFE · 最大有利波动",fmt(e.mfe)+" R","区间上限 "+fmt(e.best)+" R · "+local(e.peakTime).slice(11)+" @ "+marketPrice(e.bestPrice)),
+                tile("MAE · 最大不利波动",fmt(e.mae)+" R","区间上限 "+fmt(e.worst)+" R · "+local(e.troughTime).slice(11)+" @ "+marketPrice(e.worstPrice)),
+                tile("离场位置",pct(e.position),"从最优价回吐 "+fmt(e.gap)+"–"+fmt(e.best-x.grossR)+" R"),
+                tile("离场后 30 分钟",sign(e.after)+" R","基于原方向 · 相对出场价"))+'</div>':"");
+}
+function detail(x,rows=valid){
+    updateExcursion(x);
+    autoSyncMarket([x]);
+    const review=reviewEditor(x.inputs);
+    const i=rows.findIndex(r=>r.id===x.id);
+    const duration=()=>line("等待 / 估算持仓",fmt(x.exc.wait,0)+" / "+fmt(x.exc.minutes,0)+" 分");
+    modal((x.symbol||"未填标的")+"　"+x.direction+" · "+x.entry_method+"　 "+x.id.slice(0,8),()=>{
         return grid("stack",row(grid("row",btn("‹ 上一笔",()=>detail(rows[(i-1+rows.length)%rows.length],rows)),(i+1)+" / "+rows.length,btn("下一笔 ›",()=>detail(rows[(i+1)%rows.length],rows)),
                 '<span class="outcome">'+pill(x.status,color(x.r))+" "+num(x.r," R")+'</span>'),
             grid("row",btn("编辑",()=>edit(x)),btn("删除",()=>removeOrder(x),"flat red"))),
-            row('<small>挂单 '+stamp(x.openText)+'　 ·　估算触价 '+local(e.fill)+'　 ·　平仓 / 撤单 '+stamp(x.endText)+'</small>',
-                pill(e.match?"平仓匹配 · "+e.match:e.reason,e.match?"pos":"gold")),
-            tool,
-            '<div class="outcome grid">'+(e.match?kpis(tile("MFE · 最大有利波动",fmt(e.mfe)+" R","区间上限 "+fmt(e.best)+" R · "+local(e.peakTime).slice(11)+" @ "+marketPrice(e.bestPrice)),
-                tile("MAE · 最大不利波动",fmt(e.mae)+" R","区间上限 "+fmt(e.worst)+" R · "+local(e.troughTime).slice(11)+" @ "+marketPrice(e.worstPrice)),
-                tile("离场位置",pct(e.position),"从最优价回吐 "+fmt(e.gap)+"–"+fmt(e.best-x.grossR)+" R"),
-                tile("离场后 30 分钟",sign(e.after)+" R","基于原方向 · 相对出场价")):""),
+            '<div id="detailMarket" class="stack">'+detailMarket(x)+'</div>',
+            '<div class="outcome grid">',
             grid("duo",card("订单与成交",
                 line("入场 / 离场",esc(x.entry_price||"—")+" / "+esc(x.exit_price||"—"))+
                 line("止损 / 止盈",esc(x.stop_loss||"—")+" / "+esc(x.take_profit||"—"))+
@@ -699,7 +745,7 @@ function detail(x,rows=valid){
                 line("计划盈亏比 / 止损幅度",fmt(x.planned_rr)+" / "+pct(x.stop_ratio))+
                 line("毛收益 / 净收益",num(x.gross)+" / "+num(x.net))+
                 line("手续费 / 滑点",fmt(x.fees,4)+" / "+fmt(x.slippage,4))+
-                line("等待 / 估算持仓",fmt(e.wait,0)+" / "+fmt(e.minutes,0)+" 分")+
+                '<div id="detailDuration">'+duration()+'</div>'+
                 '<details><summary>费率快照与成交明细</summary>'+Object.entries(x.rates).map(([k,v])=>line(k,esc(v))).join("")+
                 line("入场 / 出场类型",esc(x.entry_type)+" / "+esc(x.exit_type))+line("名义价值",fmt(x.entry_value)+" / "+fmt(x.exit_value))+
                 line("开仓 / 平仓手续费",fmt(x.entry_fee,4)+" / "+fmt(x.exit_fee,4))+line("开仓 / 平仓滑点",fmt(x.entry_slippage,4)+" / "+fmt(x.exit_slippage,4))+'</details>'+
@@ -718,7 +764,20 @@ function detail(x,rows=valid){
             x.screenshots.length?card("原始截图",grid("gallery",...x.screenshots.map((src,j)=>'<div class="shot" '+act(()=>photo(x,j))+'><img alt="截图无法读取" src="thumb/'+esc(src)+'"></div>'))):"","</div>");
     },true);
     review.bind();
-    if(has){
+    bindReplay();
+    // Leave the live review form and its unsaved values in place.
+    if(x.exc.missingAt!=null)refreshMarketPanel=()=>{
+        updateExcursion(x);
+        scope="panel";
+        $("#detailMarket").innerHTML=detailMarket(x);
+        scope="page";
+        $("#detailDuration").innerHTML=duration();
+        bindReplay();
+        if(x.exc.missingAt==null)refreshMarketPanel=null;
+    };
+}
+function bindReplay(){
+    if(replay){
         paintReplay();$("#scrub").oninput=()=>{stopPlay();seek(+val("scrub"));};
         $("#speed").onchange=()=>{if(playTimer)startPlay();};
         $("#candles").onwheel=ev=>{if(ev.ctrlKey||ev.shiftKey){ev.preventDefault();span=Math.min(400,Math.max(25,span+Math.sign(ev.deltaY)*10));paintReplay();}};
@@ -1074,8 +1133,10 @@ function calendarDetails(p){
     return (trades.length?holdLine(trades):"")+table(["时间","类型","标的 / 备注","方向","入场","结果","净 R","净盈亏 (U)","资金变动 (U)"],body);
 }
 function cashSummary(p){
-    return grid("row","净盈亏 "+num(p.net," U"),'<span>出金 <b class="green">'+units(p.out)+'</b></span>',
-        '<span>充值 <b class="red">'+units(p.dep)+'</b></span>');
+    const rate=side=>'<span>'+side+'胜率 <b>'+pct(calendarWinRate(p.trades,side))+'</b></span>';
+    return grid("row calendar-summary",'<span>净盈亏 '+num(p.net," U")+'</span>',
+        '<span>出金 <b class="green">'+units(p.out)+'</b></span>',
+        '<span>充值 <b class="red">'+units(p.dep)+'</b></span>',rate("做多"),rate("做空"));
 }
 function bindCalendar(){
     if(!$("#calendarPeriod"))return;
@@ -1204,15 +1265,26 @@ function gallery(){
             pill(x.grade||"未评")+pill(x.mistake||x.exit_reason||"—")+x.tags.map(t=>pill(t)).join("")+'</article></div>'));
 }
 let ledgerPage=1;
-const columns={serial:"订单号",start:"挂单时间",end:"平仓时间",symbol:"标的",direction:"方向",status:"状态",risk:"本笔风险 U",r:"净 R",cumR:"累计净 R",net:"净收益",cumNet:"累计净收益",balance:"平仓后余额",hold:"估算持仓 min",positionCoin:"持仓量.币",positionU:"持仓量.U",planned_rr:"计划盈亏比",entry_method:"入场方式",exit_reason:"出场原因",minutes:"挂单至平仓 min",entry_price:"入场价",exit_price:"平仓价",stop_loss:"初始止损",take_profit:"初始止盈",tags:"标签",grade:"执行评级",mistake:"失误类型",id:"订单 ID"};
+const columns={serial:"订单号",start:"挂单时间",end:"平仓时间",symbol:"标的",direction:"方向",status:"状态",risk:"本笔风险 U",r:"净 R",cumR:"累计净 R",net:"净收益",cumNet:"累计净收益",balance:"平仓后余额",hold:"估算持仓 min",positionCoin:"持仓量.币",positionU:"持仓量.U",planned_rr:"计划盈亏比",entry_method:"入场方式",exit_reason:"出场原因",minutes:"挂单至平仓 min",entry_price:"入场价",exit_price:"平仓价",priceGap:"预期价差",stop_loss:"初始止损",take_profit:"初始止盈",tags:"标签",grade:"执行评级",mistake:"失误类型",id:"订单 ID"};
+function priceGapText([reward,risk],colored=false){
+    const part=(value,cls)=>value==null?"—":colored?'<span class="'+cls+'">'+esc(value)+'</span>':value;
+    return part(reward,"pos")+" / "+part(risk,"neg");
+}
+// Canonical, nonnegative decimals: compare integer lengths before digits to retain full precision.
+function compareReward(a,b){
+    return a.split(".")[0].length-b.split(".")[0].length || (a<b?-1:a>b?1:0);
+}
 function columnDialog(shown){
     const allKeys=Object.keys(columns).filter(k=>k!=="serial");
     async function save(keys){
         const buttons=panel.querySelectorAll("button");
         buttons.forEach(b=>b.disabled=true);
         try{
-            await api("columns",{columns:keys.length?["serial",...keys]:[]});
-            db.columns=keys.length?["serial",...keys]:[];
+            const selected=keys.length?["serial",...keys]:[];
+            // Older column lists have never offered the choice to hide this column.
+            if(keys.length&&!keys.includes("priceGap"))selected.push("hidePriceGap");
+            await api("columns",{columns:selected});
+            db.columns=selected;
             if(buttons[0].isConnected)panel.close();
             if(view==="orders")draw();
             toast(keys.length?"已保存显示列":"已恢复全部列");
@@ -1252,12 +1324,15 @@ function bindPager(){
 }
 function ledger(){
     const saved=Object.keys(columns).filter(k=>db.columns?.includes(k)||
+        (k==="priceGap"&&db.columns?.length&&!db.columns.includes("hidePriceGap"))||
         (db.columns?.includes("quantity")&&["positionCoin","positionU"].includes(k))||
         (db.columns?.length&&!db.columns.includes("serial")&&["serial","risk","r","cumR","cumNet","balance","hold"].includes(k)));
     const shown=saved.length?saved:Object.keys(columns);
     const a=filtered.slice().sort((a,b)=>{
         let v=a[sortKey],u=b[sortKey];
+        if(sortKey==="priceGap"){v=v[0];u=u[0];}
         if(v==null||u==null)return (v==null)-(u==null);
+        if(sortKey==="priceGap")return descending?compareReward(u,v):compareReward(v,u);
         const cmp=typeof v==="number"||sortKey.endsWith("price")||["stop_loss","take_profit"].includes(sortKey)?v-u:String(v).localeCompare(String(u));
         return descending?-cmp:cmp;
     });
@@ -1266,6 +1341,7 @@ function ledger(){
     return tradeSummary(s,tile("订单数",a.length,"有效 "+s.n+" · 未成交 "+a.filter(x=>x.entry_status).length))+
         card("全部订单",controls+(a.length?'<div class="scroll ledger"><table><thead><tr>'+shown.map(k=>'<th '+act(()=>{descending=k===sortKey?!descending:k!=="serial";sortKey=k;ledgerPage=1;draw();})+'>'+columns[k]+(k===sortKey?descending?" ↓":" ↑":"")+'</th>').join("")+'</tr></thead><tbody>'+
             a.slice((ledgerPage-1)*size,ledgerPage*size).map(x=>'<tr '+act(()=>detail(x,a))+'>'+shown.map(k=>{
+                if(k==="priceGap")return '<td title="初始止盈价差 / 初始止损价差，按止盈价差排序">'+priceGapText(x.priceGap,true)+'</td>';
                 let v=x[k],out=k==="serial"?"#"+v:k==="start"?stamp(x.openText):k==="end"?stamp(x.endText):["r","net","cumNet","cumR"].includes(k)?num(v):k==="hold"?fmt(v,0):k==="positionCoin"||k==="positionU"?positionText(x,k):typeof v==="number"?fmt(v):esc(v||"—");
                 return '<td class="clip" title="'+esc(v)+'">'+out+'</td>';
             }).join("")+'</tr>').join("")+'</tbody></table></div>':empty()),grid("row",btn("显示列",()=>columnDialog(shown)),
@@ -1277,6 +1353,7 @@ function exportCsv(a){
     const text=[Object.values(cols),...a.map(x=>{
         const {mfe,mae,gap,position,match,wait}=x.exc;
         const values={...x,start:x.openText,end:x.endText,mfe,mae,gap,position,match,wait};
+        values.priceGap=priceGapText(x.priceGap);
         if(x.positionU!=null)values.positionU=fmt(x.positionU).replaceAll(",","");
         return Object.keys(cols).map(k=>values[k]);
     })].map(line=>line.map(quote).join(",")).join("\r\n");
