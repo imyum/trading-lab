@@ -1,7 +1,6 @@
 import csv
 import json
 from dataclasses import replace
-from datetime import date
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -12,9 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from modules.calculations import calculate
-from modules.charts import equity_figures, outcome_figure
-from modules.orders import Inputs, PENDING_ENTRY, Rates, Settings, Trade, zone
-from modules.statistics import Filters, classify, filter_rows, group_by_close_day, summarize
+from modules.orders import Inputs, PENDING_ENTRY, Rates, Settings, Trade
 from modules.storage import Storage
 
 D = Decimal
@@ -191,11 +188,7 @@ class Persistence(unittest.TestCase):
         self.assertEqual((partial.entry_time.isoformat(), partial.exit_time, partial.net), (ENTRY, None, 0))
         self.assertIsNone(partial.planned_rr)
         self.assertIsNone(result.entry_fee)
-        rows = [(existing, calculate(existing))]
-        mixed = [*rows, (pending, result)]
-        self.assertEqual(summarize(mixed), {**summarize(rows), "total": 2, "pending_entry": 1})
-        self.assertEqual(classify(mixed, "交易标的"), classify(rows, "交易标的"))
-        self.assertEqual(filter_rows(mixed, Filters(status=(PENDING_ENTRY,)), zone("UTC")), [(pending, result)])
+        self.assertIsNone(result.net_r)
         filled = self.store.save_trade(LONG, original=pending)
         self.assertEqual((filled.id, filled.screenshots), (pending.id, pending.screenshots))
         self.assertEqual(calculate(filled).status, "盈利")
@@ -236,59 +229,6 @@ class Persistence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "表头不匹配"):
             self.store.save_trade(LONG)
         self.assertEqual(self.store.csv_path.read_text(encoding="utf-8"), "bad header\n")
-
-
-class Statistics(unittest.TestCase):
-    def test_calendar_groups_valid_trades_at_local_close(self):
-        close = "2024-01-31T16:00:00+00:00"
-        inputs = [replace(LONG, exit_time=close), replace(SHORT, exit_time=close), OTHER,
-                  replace(LONG, entry_status=PENDING_ENTRY), Inputs(exit_time=close)]
-        rows = [(trade, calculate(trade)) for trade in map(make_trade, inputs)]
-        for tz, day in [("UTC+8", date(2024, 2, 1)), ("UTC", date(2024, 1, 31))]:
-            days, untimed = group_by_close_day(rows, zone(tz))
-            self.assertEqual(list(days), [day])
-            self.assertEqual(untimed, 1)
-            self.assertEqual(len(days[day]), 2)
-            self.assertEqual(sum(result.net for _, result in days[day]), D("9.051"))
-
-    def setUp(self):
-        trades = [
-            make_trade(SHORT), make_trade(OTHER), make_trade(LONG),
-            make_trade(replace(LONG, risk="")), make_trade(replace(LONG, risk="-1")),
-        ]
-        self.rows = [(replace(trade, id=str(idx)), calculate(trade)) for idx, trade in enumerate(trades)]
-
-    def test_equity_and_classification_use_amounts(self):
-        result = summarize(self.rows)
-        self.assertEqual((result["total"], result["valid"], result["incomplete"], result["invalid"]), (5, 3, 1, 1))
-        self.assertEqual((result["wins"], result["losses"], result["flat"]), (2, 1, 0))
-        self.assertEqual(result["net"], D("11.50425"))
-        self.assertEqual(result["risk"], D(45))
-        self.assertEqual(result["fees"], D(".73925"))
-        self.assertEqual(result["slippage"], D(".2565"))
-        self.assertEqual(result["max_drawdown"], D("30.861"))
-        self.assertEqual((result["longest_win"], result["longest_loss"]), (1, 1))
-        self.assertEqual(result["untimed"], 1)
-        self.assertEqual([point["cumulative_net"] for point in result["curve"]], [D("39.912"), D("9.051")])
-        group = next(row for row in classify(self.rows, "交易方向") if row["name"] == "做空")
-        self.assertEqual((group["count"], group["net"], group["costs"]), (1, D("-30.861"), D(".861")))
-        figures = equity_figures(result["curve"], zone("UTC+8"), "USDT")
-        self.assertEqual(list(figures[0].data[0].y), [0, 39.912, 9.051])
-        self.assertEqual(list(figures[1].data[0].y), [0, 40, 10])
-        self.assertEqual(list(figures[2].data[0].y), [0, 0, 30.861])
-        self.assertEqual(list(figures[3].data[0].y), [39.912, -30.861])
-        self.assertEqual(list(outcome_figure(result).data[0].values), [2, 1, 0])
-
-    def test_zero_divisors_break_even_filters_and_opening_loss(self):
-        self.assertIsNone(summarize([])["win_rate"])
-        chosen = filter_rows(self.rows, Filters(start=date(2024, 1, 2), direction=("做空",)), zone("UTC+8"))
-        self.assertEqual(len(chosen), 1)
-        self.assertEqual(summarize(chosen)["max_drawdown"], D("30.861"))
-        winner = filter_rows(self.rows, Filters(reason=("初始止盈",), status=("盈利",)), zone("UTC+8"))
-        flat = make_trade(replace(OTHER, exit_price="100"), Rates(D(0), D(0), D(0), D(0)))
-        s = summarize([*winner, (flat, calculate(flat))])
-        self.assertEqual((s["valid"], s["flat"], s["win_rate"], s["profit_factor"]), (2, 1, D(".5"), D("Infinity")))
-        self.assertIsNone(s["avg_rr"])
 
 
 if __name__ == "__main__":

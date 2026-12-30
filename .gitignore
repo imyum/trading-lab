@@ -13,6 +13,7 @@ __pycache__/
 *.bundle
 *.zip
 *.csv
+research.sqlite3*
 *.pem
 *.key
 /.idea/
@@ -20,4 +21,8 @@ __pycache__/
 /backups/
 /screenshots/
 /journals/
-/.streamlit/secrets.toml
+/.streamlit/
+/plan.md
+/task_plan.md
+/findings.md
+/progress.md

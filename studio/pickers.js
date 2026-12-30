@@ -293,7 +293,7 @@ const LabPickers = (() => {
                 timed?button("◷",showClock,{title:"选择时分秒","aria-label":"选择"+title+"时分秒","aria-expanded":p.opened.value&&clockMode.value}):null,
                 hint("×",clear,{title:"清空"+title,"aria-label":"清空"+title})
             ]),
-            bad.value?h("small",{class:"red"},timed?"请输入完整日期和时间，或清空":"请输入有效日期"):null,
+            bad.value?h("small",{class:"notice"},timed?"请输入完整日期和时间，或清空":"请输入有效日期"):null,
             p.opened.value?(clockMode.value?clockGrid():calendarGrid()):null
         ];
     }

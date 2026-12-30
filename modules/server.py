@@ -20,23 +20,39 @@ from .contracts import (base_code, change_contracts, fetch_watchlist, instrument
                         merge_watchlist, read_contracts, registry, watchlist_id, watchlist_url)
 from .market import DAY, candles, required_days
 from .orders import Inputs, Rates, Settings, zone, parse_time
+from .research import Research
 from .storage import Storage, atomic_write
 from .wallet import Wallet, previous_closes
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = {"wallet.js": ("wallet.js", "text/javascript"),
-          "trade-image.js": ("trade-image.js", "text/javascript"),
-          "diary.js": ("diary.js", "text/javascript"), "diary.css": ("diary.css", "text/css"),
-          "quill.js": ("quill.js", "text/javascript"), "quill.snow.css": ("quill.snow.css", "text/css"),
-          "studio.css": ("studio.css", "text/css"),
-          "vue.runtime.global.prod.js": ("vue.runtime.global.prod.js", "text/javascript"),
-          "pickers.js": ("pickers.js", "text/javascript"), "dates.js": ("dates.js", "text/javascript"),
-          "optimizer.js": ("optimizer.js", "text/javascript"),
-          "analytics.js": ("analytics.js", "text/javascript"), "app.js": ("app.js", "text/javascript")}
+STATIC = {
+    **dict.fromkeys((
+        "analytics.js", "app.js", "charts.js", "dates.js", "diary.js", "optimizer.js",
+        "pickers.js", "portrait.js", "practice.js", "quill.js", "quotes.js", "research.js",
+        "splash.js", "strategies.js", "trade-image.js", "vue.runtime.global.prod.js", "wallet.js",
+    ), "text/javascript; charset=utf-8"),
+    **dict.fromkeys(("studio.css", "diary.css", "research.css", "quill.snow.css"), "text/css; charset=utf-8"),
+    "brand.svg": "image/svg+xml; charset=utf-8",
+    "trading-lab.ico": "image/x-icon",
+}
 
 
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, default=str).encode()
+
+
+def read_preferences(root):
+    path = root / "studio-preferences.json"
+    return json.loads(path.read_text("utf8")) if path.exists() else {}
+
+
+def light_theme(root):
+    # Keep the native window and first HTML frame in sync, even before the snapshot.
+    try:
+        prefs = read_preferences(root)
+        return isinstance(prefs, dict) and prefs.get("light") is True
+    except (OSError, ValueError):
+        return False  # Let the normal snapshot request report a read error.
 
 
 def gap_text(value: Decimal | None) -> str | None:
@@ -69,6 +85,7 @@ class Journal:
         self.sync_lock = Lock()
         self.watchlist_lock = Lock()
         self.closing = Event()
+        self.research = Research(self)
         self.progress = ""
 
     def read_columns(self):
@@ -79,8 +96,7 @@ class Journal:
             return []
 
     def preferences(self):
-        path = self.store.root / "studio-preferences.json"
-        return json.loads(path.read_text("utf8")) if path.exists() else {}
+        return read_preferences(self.store.root)
 
     def snapshot(self):
         with self.lock:
@@ -138,6 +154,8 @@ class Journal:
                 self.sync_lock.release()
 
     def update(self, action, body):
+        if action == "study":
+            return self.research.request(body)
         if action == "sync-watchlist":
             if not self.watchlist_lock.acquire(False):
                 raise ValueError("TradingView 自选表正在同步")
@@ -165,6 +183,22 @@ class Journal:
                     prefs["light"] = body["light"] is True
                 if "sidebarCollapsed" in body:
                     prefs["sidebarCollapsed"] = body["sidebarCollapsed"] is True
+                if "chartMode" in body:
+                    if type(body["chartMode"]) is not int or body["chartMode"] not in (0, 1, 5, 15, 60):
+                        raise ValueError("图表周期无效")
+                    prefs["chartMode"] = body["chartMode"]
+                if "chartMA" in body:
+                    prefs["chartMA"] = body["chartMA"] is True
+                if "candles" in body:
+                    if body["candles"] not in ("蓝涨橙跌", "红涨绿跌", "绿涨红跌"):
+                        raise ValueError("K 线配色无效")
+                    prefs["candles"] = body["candles"]
+                if "replayAt" in body:
+                    if body["replayAt"] not in ("离场", "挂单"):
+                        raise ValueError("回放起点无效")
+                    prefs["replayAt"] = body["replayAt"]
+                if "hidePlan" in body:
+                    prefs["hidePlan"] = body["hidePlan"] is True
                 if "size" in body:
                     if body["size"] not in (20, 50, 100):
                         raise ValueError("无效分页大小")
@@ -269,14 +303,11 @@ class Handler(BaseHTTPRequestHandler):
                 output = journal.update(path, json.loads(self.rfile.read(length)))
             elif path == "":
                 html = (ROOT / "studio" / "index.html").read_bytes()
-                if journal.preferences().get("light"):
+                if light_theme(journal.store.root):
                     html = html.replace(b"<html ", b'<html class="light" ', 1)
                 return self.send_data(html, "text/html; charset=utf-8")
-            elif path == "trading-lab.ico":
-                return self.send_data((ROOT / "components" / path).read_bytes(), "image/x-icon")
             elif path in STATIC:
-                name, mime = STATIC[path]
-                return self.send_data((ROOT / "studio" / name).read_bytes(), mime + "; charset=utf-8")
+                return self.send_data((ROOT / "studio" / path).read_bytes(), STATIC[path])
             elif path.startswith(("image/", "thumb/")):
                 kind, uid, name = path.split("/")
                 rel = uid + "/" + name
@@ -328,6 +359,8 @@ def local_server(data, cache=None):
         finally:
             server.journal.closing.set()
             server.shutdown()
+            with server.journal.research.lock:
+                pass
             with server.journal.lock:
                 pass
             worker.join()

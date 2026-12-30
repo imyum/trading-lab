@@ -11,8 +11,7 @@ import traceback
 from threading import Event, Thread
 from time import sleep
 
-
-from modules.server import local_server
+from modules.server import light_theme, local_server
 
 
 def guard_diary(window):
@@ -23,7 +22,7 @@ def guard_diary(window):
     def finish():
         try:
             while True:
-                state = window.run_js("window.diaryClose?.() ?? 'ready'")
+                state = window.run_js("window.workbenchClose?.() ?? window.diaryClose?.() ?? 'ready'")
                 if state != "saving":
                     break
                 sleep(.08)
@@ -71,10 +70,11 @@ def main():
         webview.settings["ALLOW_DOWNLOADS"] = True
         with local_server(data) as url:
             window = webview.create_window("Trading Lab  ·  交易研究室", url, text_select=True,
-                                  width=1520, height=960, min_size=(940, 640), background_color="#101319")
+                                           width=1520, height=960, min_size=(940, 640),
+                                           background_color="#f6f6f6" if light_theme(data) else "#121212")
             guard_diary(window)
             webview.start(gui="edgechromium", private_mode=False,
-                          icon=str(assets / "components" / "trading-lab.ico"),
+                          icon=str(assets / "studio" / "trading-lab.ico"),
                           storage_path=str(local / "WebView2"))
     finally:
         kernel.CloseHandle(handle)

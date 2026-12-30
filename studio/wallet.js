@@ -21,17 +21,17 @@ function walletTime(e){
 }
 function walletPage(){
     const w=db.wallet,orders=new Map(all.map(x=>[x.id,x]));
-    const points=w.entries.map((e,i)=>({y:+e.balance,label:i?String(i):"期初",
+    const points=w.entries.map((e,i)=>({y:+e.balance,pnl:e.kind==="trade"?+e.amount:0,label:i?String(i):"期初",
         tip:walletTime(e)+"\n余额  "+units(e.balance)}));
     const choices={"全部流水":null,"交易结算":"trade","充值记录":"deposit","出金记录":"withdraw","期初":"opening"};
     const rows=w.entries.map((e,i)=>({...e,i})).reverse().filter(e=>!choices[cashFilter]||choices[cashFilter]===e.kind);
     const body=rows.map(e=>{
         const x=orders.get(e.id);
-        return tr([e.i, walletTime(e),pill(cashTypes[e.kind],e.kind==="trade"?"":"blue"),
-            e.kind==="opening"?fmt(+e.amount):num(+e.amount),'<strong>'+fmt(+e.balance)+'</strong>',
+        return tr([e.i, walletTime(e),pill(cashTypes[e.kind],e.kind==="trade"?"":"emphasis"),
+            e.kind==="trade"?num(+e.amount):e.kind==="opening"?fmt(+e.amount):sign(+e.amount),'<strong>'+fmt(+e.balance)+'</strong>',
             x?'#'+x.serial+'　'+esc(x.symbol)+' ↗':esc(e.note||"—")],x?()=>detail(x,[x]):undefined);
     }).join("");
-    return walletSummary()+card("余额曲线",chart([{name:"余额",color:"var(--green)",a:points}],
+    return walletSummary()+card("余额曲线",chart([{name:"余额",a:points}],
         {width:1060,height:258,wallet:true}),'<small>期初 '+units(w.initial)+'　·　按流水顺序　·　USDT</small>')+
         card("钱包流水　<small>"+rows.length+" 条</small>",body?table(["序号","时间","类型","变动 (U)","余额 (U)","订单 / 备注"],body):empty("暂无对应流水"),
             segments(Object.keys(choices),cashFilter,v=>{cashFilter=v;draw();}));
@@ -40,7 +40,7 @@ function walletPage(){
 function transferDialog(kind){
     const last=db.wallet.entries.findLast(e=>e.kind==="trade");
     modal(cashTypes[kind],()=>grid("stack",
-        row("<h3>当前余额　"+units(db.wallet.balance)+"</h3>",pill("仅本地模拟","blue")),
+        row("<h3>当前余额　"+units(db.wallet.balance)+"</h3>",pill("仅本地模拟","emphasis")),
         line("回测归属",last?walletTime(last)+" 平仓后":"期初 · 首笔平仓前"),
         field("金额 (USDT)",inp("amount","","text",'inputmode="decimal" placeholder="输入正金额"')),
         field("备注（可选）",inp("cashNote","","text",'maxlength="300"')),
@@ -52,7 +52,7 @@ function ladderDialog(){
     const w=db.wallet;
     const cell=(i,j,v)=>inp("step-"+i+"-"+j,v,"text",'inputmode="decimal" aria-label="第 '+(i+1)+' 档'+["入档净值","风险","降档线"][j]+'"');
     const rows=w.rows.map(([entry,risk,down],i)=>tr([
-        pill(String(i+1).padStart(2,"0"),i+1===w.tier?"pos":""),cell(i,0,entry),cell(i,1,risk),
+        pill(String(i+1).padStart(2,"0"),i+1===w.tier?"emphasis":""),cell(i,0,entry),cell(i,1,risk),
         '<span id="up-'+i+'">'+esc(w.rows[i+1]?.[0]||"封顶")+'</span>',i?cell(i,2,down):"—",
         '<span id="need-'+i+'"></span>'
     ])).join("");

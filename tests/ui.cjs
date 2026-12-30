@@ -1,5 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
+const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -14,37 +15,215 @@ const assert=require("node:assert/strict");
             await el("#"+id+" .tl-select").click();
             await el("#"+id+" [role=option]").getByText(text,{exact:true}).click();
         }
-        const startup=p.waitForResponse(r=>r.url().endsWith("/sync"));
+        const splash=el("#splash"),now=()=>p.evaluate(()=>performance.now());
+        const up="rgb(0, 188, 212)",down="rgb(242, 54, 69)";
+        const style=(selector,prop)=>el(selector).first().evaluate((node,key)=>getComputedStyle(node)[key],prop);
+        async function checkMarketPalette(){
+            assert.equal(await style("#splash .average","stroke"),"rgb(242, 165, 40)");
+            assert.equal(await style("#splash .average","vectorEffect"),"non-scaling-stroke");
+            assert.equal(await style("#splash .average","strokeWidth"),"1.65px");
+            assert.equal(await style("#splash .average","clipPath"),"none");
+            assert.ok(await el("#splash .average").evaluate(path=>{
+                const bars=document.querySelectorAll("#splash .candle");
+                const aligned=(distance,bar)=>Math.abs(path.getPointAtLength(distance).x
+                    -bar.transform.baseVal.getItem(0).matrix.e)<.01;
+                return aligned(0,bars[0])&&aligned(path.getTotalLength(),bars[bars.length-1]);
+            }));
+            for(const [direction,ink] of [["rise",up],["fall",down]]){
+                const candle="#splash .candle."+direction;
+                assert.equal(await style(candle+" rect","fill"),ink);
+                assert.equal(await style(candle+" path","stroke"),ink);
+            }
+        }
+        async function checkDashboardPalette(){
+            // Inspect resolved theme colours once transient hover / theme transitions settle.
+            await p.evaluate(()=>Promise.allSettled(document.getAnimations()
+                .filter(a=>a instanceof CSSTransition).map(a=>a.finished)));
+            for(const [cls,ink] of [["pos",up],["neg",down]]){
+                assert.equal(await style(".home-panels .bar i."+cls,"backgroundColor"),ink);
+                assert.equal(await style(".home-panels strong."+cls,"color"),ink);
+            }
+            assert.equal(await style(".range-value .neg","color"),down);
+            assert.equal(await style(".chart .drawdown polyline","stroke"),down);
+            const nonGray=await el("body,aside,aside *,header *,button,.card,.kpi,.segments").evaluateAll(nodes=>
+                nodes.flatMap(n=>{
+                    const s=getComputedStyle(n);
+                    return [s.backgroundColor,s.borderTopColor,s.color].filter(c=>{
+                        const [r,g,b]=c.match(/[\d.]+/g).map(Number);
+                        return r!==g||g!==b;
+                    });
+                }));
+            assert.deepEqual(nonGray,[]);
+        }
+        const waitUntil=(start,ms)=>p.waitForFunction(([t,delay])=>performance.now()-t>=delay,
+            [start,ms],{timeout:ms+2000});
+        const countingDown=()=>el("#splash .enter .countdown path").evaluateAll(paths=>
+            paths.some(path=>path.getAnimations().some(a=>{
+                const {duration,easing}=a.effect.getTiming();
+                return a.playState==="running"&&duration===4000&&easing==="linear"
+                    &&a.effect.getKeyframes().some(frame=>"strokeDashoffset" in frame);
+            })));
+        async function checkAutoEntry(start,min,max){
+            await splash.waitFor({state:"detached",timeout:max});
+            const elapsed=await now()-start;
+            assert.ok(elapsed>=min&&elapsed<=max,"automatic entry after "+elapsed+" ms");
+        }
+        async function checkSplash(){
+            await splash.waitFor();
+            await el("#splash svg path.average").waitFor({state:"attached"});
+            assert.equal(await el("#splash g.candle").count(),45);
+            assert.equal((await el("#splash text").allTextContents()).join("").replace(/\s/g,""),"TradingLab");
+            const start=await splash.evaluate(s=>Math.min(performance.now(),...s.getAnimations({subtree:true})
+                .map(a=>a.startTime).filter(Number.isFinite)));
+            const button=splash.getByRole("button",{name:"点击进入",exact:true});
+            await button.waitFor({timeout:7000});
+            const elapsed=await now()-start;
+            assert.ok(elapsed>=1400&&elapsed<=3500,"entry button appeared after "+elapsed+" ms");
+            assert.ok(await button.evaluate(b=>{
+                const box=b.getBoundingClientRect();
+                return box.top>=0&&box.bottom<innerHeight/3&&box.left>innerWidth/2&&box.right<=innerWidth;
+            }));
+            assert.ok(await splash.evaluate(s=>{
+                const quote=s.querySelector("blockquote"),caption=s.querySelector("figcaption");
+                return getComputedStyle(s).userSelect==="none"&&/^"?Arial"?(?:,|$)/i.test(getComputedStyle(quote).fontFamily)
+                    &&tradingQuotes.some(q=>q.text===quote.textContent&&"—— "+q.author===caption.textContent
+                    &&quote.parentElement.title.includes(q.source)&&new URL(q.url).href===quote.cite);
+            }));
+            return start;
+        }
+        async function holdEmptySnapshot(){
+            let resume;
+            const pending=new Promise(resolve=>resume=resolve);
+            await p.route("**/snapshot",async route=>{
+                const data=await (await route.fetch()).json();
+                await pending;
+                await route.fulfill({json:{...data,orders:[],days:[]}});
+            },{times:1});
+            return resume;
+        }
+        // Manual entry is possible even while the first snapshot is in flight.
+        const resume=await holdEmptySnapshot();
+        const reading=p.waitForRequest("**/snapshot");
         await p.goto(process.argv[2]);
+        await reading;
+        await checkSplash();
+        await p.evaluate(()=>{
+            if(tradingQuotes.length<200||new Set(tradingQuotes.map(q=>q.text)).size!==tradingQuotes.length)
+                throw new Error("Missing or duplicated quotes");
+            for(const {text,author,source,url} of tradingQuotes){
+                if(!author||!source||!text||text.length>34||new URL(url).protocol!=="https:")
+                    throw new Error("Invalid trading quote "+text);
+            }
+        });
+        await enterWorkbench(p);
+        resume();
+        await el("#page").filter({hasText:"暂无有效交易"}).waitFor();
+        assert.equal(await el("#splash").count(),0);
+
+        // A late snapshot starts its own four-second wait, even with an empty journal.
+        const finishRead=await holdEmptySnapshot();
+        await p.reload();
+        const slowStart=await checkSplash();
+        await waitUntil(slowStart,6600);
+        assert.ok(await el("#splash .enter").isVisible());
+        assert.equal(await countingDown(),false);
+        const ready=await now();
+        finishRead();
+        await waitUntil(ready,1500);
+        assert.equal(await countingDown(),true);
+        await checkAutoEntry(ready,3850,6000);
+        await el("#page").filter({hasText:"暂无有效交易"}).waitFor();
+
+        const startup=p.waitForResponse(r=>r.url().endsWith("/sync"),{timeout:7000});
+        await p.reload();
+        const start=await checkSplash();
         assert.deepEqual((await startup).request().postDataJSON().days,[["BTC-USDT-SWAP",Date.parse("2024-01-01T00:00:00+08:00")]]);
+        await waitUntil(start,2900);
+        assert.ok(await el("#splash .enter").isVisible());
+        assert.equal(await countingDown(),true);
+        assert.equal(await el("#splash .lab").evaluate(e=>getComputedStyle(e).opacity),"1");
+        await checkMarketPalette();
+        for(const [width,height] of [[940,601],[1504,921],[1280,880]]){
+            await p.setViewportSize({width,height});
+            assert.ok(await el("#splash").evaluate(s=>{
+                const box=sel=>s.querySelector(sel).getBoundingClientRect();
+                const market=box(".market"),brand=box(".wordmark"),quote=box("figure");
+                const enter=box(".enter"),theme=box(".theme");
+                return theme.right<enter.left&&Math.abs(theme.top+theme.height/2-enter.top-enter.height/2)<2
+                    &&market.x>0&&market.y>0&&market.x+market.width/2<innerWidth*.43
+                    &&market.y+market.height/2<innerHeight*.43&&brand.left>innerWidth/2
+                    &&Math.abs(innerWidth*.86-100-brand.right)<1
+                    &&brand.top>innerHeight/2&&brand.bottom<quote.top&&quote.right>innerWidth*.94
+                    &&quote.bottom>innerHeight*.92&&Math.abs(quote.right-enter.right)<1;
+            }),"splash layout at "+width);
+        }
+        // A theme change must cancel the first deadline and replay before starting a new wait.
+        const switched=await now();
+        await splash.getByRole("button",{name:"切换到浅色主题",exact:true}).click();
+        await el("html.light").waitFor();
+        await p.waitForFunction(t=>document.querySelector("#splash .market")?.getAnimations({subtree:true})
+            .some(a=>a.startTime>t),switched);
+        assert.equal(await countingDown(),false);
+        await splash.getByRole("button",{name:"切换到深色主题",exact:true}).waitFor({timeout:5000});
+        await waitUntil(switched,4400);
+        assert.equal(await countingDown(),true);
+        await checkMarketPalette();
+        await el("#splash figcaption").hover();
+        await checkAutoEntry(switched,6100,8500);
+        await el("html.light").waitFor();
         await el("#rail-toggle").waitFor();
-        assert.equal(await el("aside nav button").count(),12);
+        await checkDashboardPalette();
+        assert.equal(await el("aside nav button").count(),15);
         assert.equal(await el(".brand img").evaluate(img=>img.naturalWidth>0),true);
         assert.doesNotMatch(await el("aside").innerText(),/本地运行/);
         await p.mouse.move(410,40);
+        const finishSidebar=()=>p.evaluate(async()=>{
+            for(const node of document.querySelectorAll("aside,main")){
+                await Promise.allSettled(node.getAnimations().map(a=>a.finished));
+            }
+        });
         for(const [width,height] of [[1504,921],[1366,730],[1280,800],[940,601],[1280,880]]){
             await p.setViewportSize({width,height});
+            await p.waitForFunction(n=>document.documentElement.classList.contains("compact")===n,width<=1020);
+            await finishSidebar();
             for(const target of ["aside","aside nav","body"]){
                 assert.ok(await el(target).evaluate(e=>e.scrollWidth<=e.clientWidth&&(e===document.body||e.scrollHeight<=e.clientHeight)),target+" at "+width);
             }
         }
+        const wide=await el("aside").evaluate(e=>e.offsetWidth);
+        const moving=()=>p.waitForFunction(w=>{
+            const width=document.querySelector("aside").getBoundingClientRect().width;
+            return width>66&&width<w;
+        },wide);
         await click("收起侧栏");
         await el("html.compact").waitFor();
+        await moving();
+        await finishSidebar();
         const margin=()=>el("main").evaluate(e=>e.offsetLeft);
         const narrow=await margin();
+        assert.equal(narrow,66);
         assert.equal(await el("aside").evaluate(e=>e.offsetWidth),narrow);
-        await p.reload();
+        await reloadWorkbench(p);
+        await el("html.light").waitFor();
         await el("html.compact").waitFor();
         await el("aside").hover();
-        assert.ok(await el("aside").evaluate(e=>e.offsetWidth)>narrow);
+        await moving();
+        await finishSidebar();
+        assert.equal(await el("aside").evaluate(e=>e.offsetWidth),wide);
         assert.equal(await margin(),narrow);
         await p.mouse.move(410,40);
+        await moving();
+        await finishSidebar();
         assert.equal(await el("aside").evaluate(e=>e.offsetWidth),narrow);
         await p.keyboard.press("Tab");
         await el("#rail-toggle:focus-visible").waitFor();
         await p.keyboard.press("Enter");
         await el("html:not(.compact)").waitFor();
+        await finishSidebar();
         assert.ok(await margin()>narrow);
+        await click("切换主题");
+        await el("html:not(.light)").waitFor();
+        await checkDashboardPalette();
         const axes=await el(".home-panels .chart polyline").evaluateAll(lines=>lines.map(line=>Array.from(line.points,p=>p.x)));
         assert.equal(axes.length,2);
         assert.deepEqual(axes[0],axes[1]);
@@ -91,10 +270,14 @@ const assert=require("node:assert/strict");
         await click("清除筛选");
         await click("净 R");
         assert.equal(await costText(),initialCost);
+        await click("逐笔");
+        assert.deepEqual(await el(".home-panels .chart rect:not([data-point])").evaluateAll(
+            bars=>bars.map(bar=>getComputedStyle(bar).fill)),[up,up,down,down]);
         await click("滚动 20 笔");
         assert.match(await el(".home-panels .empty").innerText(),/至少需要 20 笔/);
         await click("累计收益");
         await nav("行情回放");
+        assert.equal(await el("#splash").count(),0);
         const request=p.waitForResponse(r=>r.url().endsWith("/sync"));
         await click("同步 OKX 行情");
         const response=await request;
@@ -116,6 +299,13 @@ const assert=require("node:assert/strict");
         assert.equal(await el("#panel tbody tr").count(),2);
         await p.keyboard.press("Escape");
         await el("tbody tr").first().click();
+        assert.equal(await el("#candles svg").count(),1);
+        assert.equal(await style("#candles g[shape-rendering] path","stroke"),up);
+        assert.equal(await style("#candles g[shape-rendering] rect","fill"),up);
+        assert.equal(await style("#candles .lc-price:text('损 ')","fill"),down);
+        assert.equal(await style("#candles .lc-price:text('盈 ')","fill"),up);
+        assert.equal(await el("#candles .lc-pane").getAttribute("data-period"),"5");
+        await click("四图");
         assert.equal(await el("#candles svg").count(),4);
         assert.equal(await el("#candles circle[r='4.5']").count(),8);
         await click("1m");
@@ -230,7 +420,7 @@ const assert=require("node:assert/strict");
         await el("#col-mistake").uncheck();
         await click("应用");
         await el("#panel").waitFor({state:"hidden"});
-        await p.reload();
+        await reloadWorkbench(p);
         await nav("订单管理");
         assert.equal(await el("#page th").count(),columnCount-5);
         await click("显示列");
@@ -246,7 +436,7 @@ const assert=require("node:assert/strict");
         assert.equal(await el("#col-symbol").isChecked(),true);
         await click("恢复全部列");
         await el("#panel").waitFor({state:"hidden"});
-        await p.reload();
+        await reloadWorkbench(p);
         await nav("订单管理");
         assert.equal(await el("#page th").count(),columnCount);
         const dragSymbol=async(cancel=false)=>{
@@ -267,7 +457,7 @@ const assert=require("node:assert/strict");
         const saved=p.waitForResponse(r=>r.url().endsWith("/preferences"));
         await dragSymbol();
         await saved;
-        await p.reload();
+        await reloadWorkbench(p);
         await nav("订单管理");
         assert.deepEqual((await el(".ledger th").allTextContents()).slice(0,4),[headers[0],headers[3],headers[1],headers[2]]);
         await click("显示列");
@@ -314,6 +504,8 @@ const assert=require("node:assert/strict");
         await nav("订单管理");
         await click("新增订单");
         assert.equal(await el("#notes,#next").count(),0);
+        assert.equal(await el("#entry_method .tl-select").innerText(),"回调挂单");
+        await choose("entry_method","趋势追单");
         await choose("grade","B · 有偏差");
         await el("#mistake input").fill("提前离场");
         await el("#tagInput input").fill("测试标签");
@@ -336,12 +528,13 @@ const assert=require("node:assert/strict");
         await click("保存复盘");
         await el("#toast").filter({hasText:"已保存复盘"}).waitFor();
         await click("编辑");
+        assert.equal(await el("#entry_method .tl-select").innerText(),"趋势追单");
         assert.equal(await el("#note").inputValue(),"更新笔记");
         assert.equal(await el("#grade .tl-select").innerText(),"B · 有偏差");
         assert.match(await el("#tagline").innerText(),/复盘标签/);
         await click("保存订单");
         await el("#toast").filter({hasText:"订单已保存"}).waitFor();
-        await p.reload();
+        await reloadWorkbench(p);
         await nav("订单管理");
         const updated=el(".ledger tr").filter({hasText:"复盘标签"});
         assert.match(await updated.innerText(),/B · 有偏差/);
@@ -379,7 +572,7 @@ const assert=require("node:assert/strict");
         const pairs=[["2","1"],["10","0.5"],["2","9"],[null,"3"],["0.01",null]];
         snapshot.orders.forEach((x,i)=>x.priceGap=pairs[i]);
         await p.route("**/snapshot",route=>route.fulfill({json:snapshot}));
-        await p.reload();
+        await reloadWorkbench(p);
         await nav("订单管理");
         assert.deepEqual((await el(".ledger th").allTextContents()).slice(1),["入场价","平仓价","预期价差","标签"]);
         const gapHeader=el(".ledger th").filter({hasText:"预期价差"});
@@ -401,7 +594,7 @@ const assert=require("node:assert/strict");
         async function saveDay(day){
             await click("新增订单");
             await choose("direction","做多");
-            await choose("entry_method","回调挂单");
+            assert.equal(await el("#entry_method .tl-select").innerText(),"回调挂单");
             await el("#entry_time input").first().fill(day+" 08:00:00");
             await el("#exit_time input").first().fill(day+" 08:05:30");
             for(const [key,v] of Object.entries({entry_price:"100",exit_price:"101",stop_loss:"98",take_profit:"104"})){
@@ -418,7 +611,8 @@ const assert=require("node:assert/strict");
         release();
         await el("#detailMarket").filter({hasText:"平仓匹配"}).waitFor();
         assert.equal(await el("#note").inputValue(),"同步时未保存的笔记");
-        assert.equal(await el("#candles svg").count(),4);
+        assert.equal(await el("#candles svg").count(),1);
+        assert.equal(await el("#candles .lc-pane").getAttribute("data-period"),"1");
         assert.match(await el("#detailDuration").innerText(),/0 \/ 5 分/);
         assert.deepEqual(requests,["02","03"].map(d=>[["BTC-USDT-SWAP",Date.parse("2024-01-"+d+"T00:00:00+08:00")]]));
         await p.keyboard.press("Escape");
@@ -441,6 +635,16 @@ const assert=require("node:assert/strict");
         await nav("行情回放");
         await click("同步 OKX 行情");
         await el("#syncStatus").filter({hasText:"5,760"}).waitFor();
+        // A failed initial read must keep the manual route to the error message available.
+        await p.route("**/snapshot",r=>r.fulfill({status:400,json:{error:"模拟初读失败"}}),{times:1});
+        await p.reload();
+        const failedStart=await checkSplash();
+        await waitUntil(failedStart,6700);
+        assert.equal(await countingDown(),false);
+        await el("#splash .enter").focus();
+        await p.keyboard.press("Enter");
+        await splash.waitFor({state:"detached"});
+        await el("#page").filter({hasText:"模拟初读失败"}).waitFor();
         assert.deepEqual(errors,[]);
         console.log("Edge UI passed");
     }finally{await browser.close();}

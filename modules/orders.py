@@ -7,9 +7,7 @@ import re
 
 DIRECTIONS = ("做多", "做空")
 ENTRIES = ("回调挂单", "趋势追单")
-EXITS = ("初始止盈", "初始止损", "其他出场")
 PENDING_ENTRY = "挂单未成交"
-OUTCOMES = ("盈利", "亏损", "保本", PENDING_ENTRY, "数据不完整", "数据无效")
 RATE_LABELS = {
     "maker_fee": "Maker 手续费",
     "taker_fee": "Taker 手续费",

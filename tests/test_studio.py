@@ -13,11 +13,20 @@ from PIL import Image
 
 from modules.market import DAY, MINUTE, candles, pages, required_days
 from modules.orders import Inputs, PENDING_ENTRY, Rates, Trade, zone
-from modules.server import local_server, serialize
+from modules.server import STATIC, local_server, serialize
 from modules.storage import Storage
 
 
 class Studio(unittest.TestCase):
+    def test_calendar_uses_local_close_day(self):
+        data = Inputs("BTCUSDT.P", "做多", "回调挂单", "2024-01-31T15:45:00+00:00",
+                      "2024-01-31T16:00:00+00:00", "100", "120", "95", "120", "10")
+        trade = Trade("sample", data, Rates(), "", "")
+        utc, local = (serialize(trade, zone(tz)) for tz in ("UTC", "UTC+8"))
+        self.assertEqual(utc["exit_time"], "2024-01-31T16:00:00")
+        self.assertEqual(local["exit_time"], "2024-02-01T00:00:00")
+        self.assertEqual(utc["exit_time_ms"], local["exit_time_ms"])
+
     def test_order_price_gaps(self):
         cases = [
             (Inputs(direction="做多", entry_price="100", take_profit="120.00", stop_loss="95"), ["20", "5"]),
@@ -32,14 +41,49 @@ class Studio(unittest.TestCase):
                 trade = Trade("sample", inputs, Rates(), "", "")
                 self.assertEqual(serialize(trade, zone("UTC"))["priceGap"], expected)
 
-    def test_sidebar_preferences_and_desktop_icon(self):
+    def test_desktop_assets(self):
+        studio = Path(__file__).resolve().parents[1] / "studio"
+        assets = {p.name for p in studio.iterdir() if p.suffix in {".js", ".css", ".ico", ".svg"}}
+        self.assertEqual(set(STATIC), assets)
+        with tempfile.TemporaryDirectory() as directory, local_server(Path(directory) / "data") as url:
+            with urlopen(url + "trading-lab.ico", timeout=5) as response:
+                self.assertEqual(response.headers.get_content_type(), "image/x-icon")
+                self.assertEqual(response.read(), (studio / "trading-lab.ico").read_bytes())
+        with Image.open(studio / "trading-lab.ico") as icon:
+            self.assertTrue({(n, n) for n in (16, 32, 48, 256)} <= icon.ico.sizes())
+            for size, _ in icon.ico.sizes():
+                image = icon.ico.getimage((size, size))
+                self.assertEqual(image.getchannel("A").getextrema(), (255, 255))
+                self.assertEqual(image.getpixel((0, 0)), (0, 0, 0, 255))
+                self.assertEqual(image.getpixel((size // 2, size // 2)), (255, 255, 255, 255))
+                # The first two bars share a pixel-aligned baseline even at 16 px.
+                mask = image.convert("L")
+                left = mask.crop((0, 0, round(size * .39), size)).getbbox()
+                middle = mask.crop((round(size * .39), 0, round(size * .61), size)).getbbox()
+                right = mask.crop((round(size * .61), 0, size, size)).getbbox()
+                self.assertLess(middle[1], left[1], size)
+                self.assertEqual(middle[3], left[3], size)
+                above_middle = (middle[1] - right[1]) / (right[3] - right[1])
+                self.assertTrue(.5 <= above_middle <= .6, (size, above_middle))
+
+    def test_splash_theme_before_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "data"
+            with local_server(data) as url:
+                for value, light in [('{"light": true}', True), ('{"light": false}', False), ('{', False)]:
+                    (data / "studio-preferences.json").write_text(value, encoding="utf8")
+                    with urlopen(url, timeout=5) as response:
+                        html = response.read()
+                        self.assertEqual(b'<html class="light"' in html, light)
+                        self.assertLess(html.index(b'src="splash.js"'), html.index(b'src="app.js"'))
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(url + "snapshot", timeout=5)
+                self.assertEqual(error.exception.code, 400)
+
+    def test_sidebar_preferences(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with local_server(root / "one") as url:
-                icon = Path(__file__).resolve().parents[1] / "components" / "trading-lab.ico"
-                with urlopen(url + "trading-lab.ico", timeout=5) as response:
-                    self.assertEqual(response.headers.get_content_type(), "image/x-icon")
-                    self.assertEqual(response.read(), icon.read_bytes())
                 for change in (dict(light=True, size=20), dict(sidebarCollapsed=True)):
                     request = Request(url + "preferences", json.dumps(change).encode(),
                                       {"X-Trading-Lab": "studio"})

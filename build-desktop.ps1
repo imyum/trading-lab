@@ -6,7 +6,7 @@ try {
         python -m venv .venv
         if ($LASTEXITCODE) { throw "Unable to create the build environment." }
     }
-    & $python -m pip install -r requirements-desktop.txt
+    & $python -m pip install -r requirements.txt
     if ($LASTEXITCODE) { throw "Dependency installation failed." }
     & $python -m PyInstaller --noconfirm TradingLab.spec
     if ($LASTEXITCODE) { throw "Desktop build failed." }
@@ -17,7 +17,8 @@ try {
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut(
         (Join-Path $PSScriptRoot "Trading Lab.lnk"))
     $shortcut.TargetPath = Join-Path $PSScriptRoot "dist\TradingLab\TradingLab.exe"
-    $shortcut.IconLocation = (Join-Path $PSScriptRoot "components\trading-lab.ico") + ",0"
+    $shortcut.IconLocation = $shortcut.TargetPath + ",0"
+    $shortcut.Description = "Trading Lab v$version"
     $shortcut.Arguments = '--data-dir "' + (Join-Path $PSScriptRoot "data") + '"'
     $shortcut.WorkingDirectory = $PSScriptRoot
     $shortcut.Save()

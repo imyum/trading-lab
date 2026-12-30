@@ -1,5 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
+const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -13,6 +14,7 @@ const assert=require("node:assert/strict");
         const shot=async name=>{if(process.argv[3]) await p.screenshot({path:process.argv[3]+"/"+name+".png"});};
         const waitFor=async text=>el("#page").filter({hasText:text}).waitFor();
         await p.goto(process.argv[2]);
+        await enterWorkbench(p);
         await waitFor("平均持仓时长");
         for(const width of [940,1100,1430]){
             await p.setViewportSize({width,height:920});
@@ -139,8 +141,11 @@ const assert=require("node:assert/strict");
         }
         for(const width of [940,1100,1430]){
             await p.setViewportSize({width,height:640});
-            const columns=await head.locator("small").evaluateAll(a=>a.map(e=>e.getBoundingClientRect().left));
-            const dates=await el(".overview .period").evaluateAll(a=>a.map(e=>[e.dataset.date,e.getBoundingClientRect().left]));
+            // Measure both rows in the same frame, including during a sidebar transition.
+            const [columns,dates]=await head.evaluate(h=>[
+                [...h.querySelectorAll("small")].map(e=>e.getBoundingClientRect().left),
+                [...document.querySelectorAll(".overview .period")].map(e=>[e.dataset.date,e.getBoundingClientRect().left])
+            ]);
             for(const [date,left] of dates)assert.equal(left,columns[(new Date(date).getUTCDay()+6)%7],date);
         }
         await head.evaluate(e=>window.scrollTo(0,e.getBoundingClientRect().top+window.scrollY+80));
@@ -247,7 +252,7 @@ const assert=require("node:assert/strict");
         assert.equal(await el(".ledger tbody td").first().innerText(),"#1");
         await click("切换主题");
         await el("html.light").waitFor();
-        await p.reload();
+        await reloadWorkbench(p);
         await nav("订单管理");
         assert.equal(await el("#pageSize").inputValue(),"20");
         await el("html.light").waitFor();

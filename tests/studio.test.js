@@ -1,6 +1,7 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {annualSharpe,stats,split,compareGroups,simulate,excursion,aggregate,normalize}=require("../studio/analytics.js");
+const {annualSharpe,stats,split,compareGroups,simulate,excursion,normalize}=require("../studio/analytics.js");
+const {group}=require("../studio/charts.js");
 const {costSummary,costBands,sideSummary,walletIndex,rangeSummary,streakRanges}=require("../studio/analytics.js");
 test("Cost totals use amounts, band edges include the lower bound",()=>{
     const a=[{fees:.3,slippage:.2,risk:5,net:4,gross:4.5},{fees:1.2,slippage:.3,risk:20,net:6,gross:7.5}];
@@ -46,6 +47,7 @@ test("Position value uses entry notional, including pending quantities before di
     assert.equal(filled.positionCoin,1/3);
     assert.equal(filled.positionU,20000);
     const planned=row("挂单未成交",1/3);
+    assert.equal(planned.valid,false);
     assert.equal(planned.positionU,20000);
     assert.equal(planned.entry_value,null);
     assert.equal(row("挂单未成交",null).positionU,null);
@@ -95,10 +97,10 @@ test("Missing minutes, price mismatches, and canceled orders do not get MFE",()=
 });
 test("Aggregated candles use only bars passed up to the replay cursor",()=>{
     for(const step of [5,15,60]){
-        assert.deepEqual(aggregate(bars.slice(0,3),step),[[0,117,124,96,105]]);
-        assert.deepEqual(aggregate(bars,step),[[0,117,124,94,104]]);
+        assert.deepEqual(group(bars.slice(0,3),step),[[0,117,124,96,105]]);
+        assert.deepEqual(group(bars,step),[[0,117,124,94,104]]);
     }
-    assert.deepEqual(aggregate(bars,1),bars);
+    assert.deepEqual(group(bars,1),bars);
 });
 const row=(n,start,end,r)=>({id:String(n),start,end,r,net:2*r,risk:2,cost:.1,grossR:r+.1,day:"a",close:"a",tags:["X","Y"]});
 const a=[row(1,0,10,-1),row(2,5,7,2),row(3,11,15,-3),row(4,16,18,1)];
@@ -115,6 +117,33 @@ test("Simulations cannot use future outcomes or outcomes from excluded orders",(
     assert.equal(simulate(a,{cap:2}).skipped.length,2);
     assert.equal(simulate(a,{cost:0}).kept[0].r,-.9);
     assert.equal(a[0].r,-1);
+});
+test("Per-trade R is independent of position size and untimed trades stay off the curve",()=>{
+    const win={...row(1,0,8,1.9916),net:19.916,cost:.0084,grossR:2};
+    const loss={...row(2,1,9,-1),net:-100,cost:0,grossR:-1};
+    const s=stats([loss,win]);
+    assert.ok(Math.abs(s.r-.9916)<1e-10);
+    assert.equal(s.avg,s.mid);
+    assert.equal(s.cost,.0084);
+    assert.ok(s.net<0);
+    assert.equal(s.dd,1);
+    const untimed=stats([{...win,end:null}]);
+    assert.equal(untimed.r,win.r);
+    assert.equal(untimed.dd,null);
+    assert.equal(untimed.points.length,1);
+});
+test("An opening loss counts toward drawdown and tied close times use the order ID",()=>{
+    const rows=[row(3,0,5,2),row(2,0,5,-1),row(1,0,5,-1)].map(x=>({...x,created_at:"2024-01-01T00:00Z"}));
+    const path=stats(rows);
+    assert.deepEqual(path.points.slice(1).map(p=>[p.x.id,p.dd]),[["1",1],["2",2],["3",0]]);
+    assert.deepEqual(path.episodes,[{start:0,depth:2,low:2,recovered:3}]);
+    assert.equal(stats([]).wr,null);
+    assert.equal(stats([rows[0],row(4,0,6,0)]).pf,Infinity);
+});
+test("Repeated tags count once per group and missing labels are retained",()=>{
+    const rows=[{...a[0],tags:["X","X","Y"],exc:{minutes:15}},{...a[1],tags:[]}];
+    assert.deepEqual(split(rows,"标签","估算持仓分钟").map(g=>[g.name,g.n]),
+        [["X · 15–30",1],["Y · 15–30",1],["无标签 · 缺失",1]]);
 });
 test("Drawdown uses close order and grouped tags overlap only across groups",()=>{
     const s=stats(a);

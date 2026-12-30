@@ -56,7 +56,7 @@ const DiaryUI=(()=>{
         });
         function status(text,error=false){
             state.textContent=text;
-            state.classList.toggle("red",error);
+            state.classList.toggle("notice",error);
         }
         function showTimes(){
             $("#diary-created").textContent=time(current.created_at);
@@ -176,7 +176,7 @@ const DiaryUI=(()=>{
         search.oninput=showList;
         $("#diary-new").onclick=()=>switchTo();
         trash.onclick=()=>modal("移到回收站",()=>`<p>将《${esc(title.value||"无标题")}》移出日记列表？文件将保留在本地 diary/trash 目录。</p>`+
-            grid("row",btn("取消",()=>panel.close()),btn("移到回收站",()=>{panel.close();switchTo(null,true);},"red")));
+            grid("row",btn("取消",()=>panel.close()),btn("移到回收站",()=>{panel.close();switchTo(null,true);},"notice")));
         function readFile(f){
             return new Promise((resolve,reject)=>{
                 const reader=new FileReader();

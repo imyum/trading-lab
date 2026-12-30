@@ -10,7 +10,7 @@ labels: bug
 ### 使用环境
 
 - Trading Lab 版本
-- 系统与入口（桌面版 / 经典浏览器版）
+- Windows 版本及 WebView2 版本（如已知）
 
 ### 复现步骤
 

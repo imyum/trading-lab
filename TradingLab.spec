@@ -18,9 +18,9 @@ windows_version = VSVersionInfo(
     ],
 )
 
-assets = [("VERSION", "."), ("studio", "studio"), ("components/trading-lab.ico", "components")]
+assets = [("VERSION", "."), ("studio", "studio")]
 a = Analysis(["desktop.py"], datas=assets)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="TradingLab",
-          console=False, upx=False, icon="components/trading-lab.ico", version=windows_version)
+          console=False, upx=False, icon="studio/trading-lab.ico", version=windows_version)
 coll = COLLECT(exe, a.binaries, a.datas, name="TradingLab", upx=False)

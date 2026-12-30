@@ -1,6 +1,7 @@
 // Run with a local fixture containing multiple trading days, e.g. tests/optimizer_fixture.py.
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
+const {enterWorkbench}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -16,6 +17,7 @@ const assert=require("node:assert/strict");
             assert.doesNotMatch(await el("#page").innerText(),/NaN|undefined/);
         };
         await page.goto(process.argv[2]);
+        await enterWorkbench(page);
         await nav("规则实验");await click("自动寻优");
         await snap("before");
         await click("开始寻优");await click("停止计算");

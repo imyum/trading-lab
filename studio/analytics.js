@@ -269,14 +269,5 @@ function excursion(x,market){
         position:ratio(x.grossR+mae,mfe+mae),
         bestPrice:+x.entry_price+sign*mfe*x.price_risk,worstPrice:+x.entry_price-sign*mae*x.price_risk,capture:ratio(x.grossR,mfe)};
 }
-function aggregate(bars,step){
-    const size=step*MIN, result=[];
-    for(const [time,open,high,low,close] of bars){
-        const bucket=Math.floor(time/size)*size,prev=result.at(-1);
-        if(!prev||prev[0]!==bucket)result.push([bucket,open,high,low,close]);
-        else {prev[2]=Math.max(prev[2],high);prev[3]=Math.min(prev[3],low);prev[4]=close;}
-    }
-    return result;
-}
 if(typeof module!=="undefined")module.exports={costSummary,costBands,sideSummary,walletIndex,rangeSummary,streakRanges,
-    calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion,aggregate};
+    calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion};

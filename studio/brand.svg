@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="64" height="64" shape-rendering="crispEdges">
+  <title>Trading Lab</title>
+  <rect width="256" height="256" fill="#000"/>
+  <g fill="#fff">
+    <rect x="58" y="121" width="31" height="77"/>
+    <rect x="112" y="86" width="32" height="112"/>
+    <rect x="167" y="43" width="31" height="81"/>
+  </g>
+</svg>
