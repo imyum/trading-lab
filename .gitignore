@@ -1,4 +1,7 @@
 /.venv/
+/node_modules/
+/release/
+/old/
 /build/
 /dist/
 /data/

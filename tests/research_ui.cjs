@@ -1,8 +1,8 @@
 "use strict";
 
-const {chromium}=require("playwright");
+const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
-const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
+const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
 const fs=require("node:fs"),path=require("node:path");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge",headless:true});
@@ -14,21 +14,22 @@ const fs=require("node:fs"),path=require("node:path");
     page.on("dialog",async d=>{if(d.type()==="alert")errors.push("unexpected alert");await d.accept();});
     page.on("response",async r=>{if(r.status()>=400)errors.push([r.url().split("/").at(-1),r.status()]);});
     const el=s=>page.locator(s),click=name=>page.getByRole("button",{name,exact:true}).click();
-    const nav=async title=>{await el(`aside [title="${title}"]`).click();await page.mouse.move(480,28);};
+    const nav=title=>openTool(page,title);
     const screenshot=async(name)=>{
         if(!dir)return;
         fs.mkdirSync(dir,{recursive:true});
         await page.screenshot({path:path.join(dir,name+".png")});
     };
-    const fit=async(name,selectors="body,aside,aside nav,#page,dialog[open],.lc,.lab-work,.lab-rule-layout,.lab-intro,.order-workspace,.choice-panel,.research,.research .card")=>{
+    const fit=async(name,selectors="body,#titlebar,main,#page,dialog[open],.lc,.lab-work,.lab-rule-layout,.lab-intro,.order-workspace,.choice-panel,.research,.research .card")=>{
         const overflow=await el(selectors).evaluateAll(nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>[n.tagName,n.id,n.className,n.clientWidth,n.scrollWidth]));
         assert.deepEqual(overflow,[],name+" "+JSON.stringify(overflow));
     };
     const viewport=async(width,height)=>{await page.setViewportSize({width,height});await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));};
-    const waitHeading=async s=>el("header h1").filter({hasText:s}).waitFor();
+    const waitHeading=async s=>el("main header h1").filter({hasText:s}).waitFor();
     try{
         await page.goto(process.argv[2]);
         await enterWorkbench(page);
+        await nav("复盘总览");
         await el(".home-summary").waitFor();
         await screenshot("home");await fit("home");
         await nav("决策训练");await el(".lab-intro").waitFor();await fit("training");await screenshot("training");
@@ -91,7 +92,7 @@ const fs=require("node:fs"),path=require("node:path");
         await screenshot("compare-pair");await page.keyboard.press("Escape");
         await click("笔记与执行");await el(".lab-terms button").first().click();await el("#zoom[open]").waitFor();
         await page.keyboard.press("Escape");await click("盘面与习惯");
-        await click("切换主题");await el("html.light").waitFor();
+        await toggleTheme(page);await el("html.light").waitFor();
         await screenshot("habits-light");await viewport(980,680);await fit("habits narrow");
         await nav("决策训练");await click("静默跟练");await screenshot("shadow-day");await el("#shadowDay").fill("2024-02-04");
         await el("#shadowBudget").selectOption("4");
@@ -124,7 +125,7 @@ const fs=require("node:fs"),path=require("node:path");
         await click("展开计划");await el(".plan-hidden").waitFor({state:"detached"});
         await click("均线 MA 10 / 20");assert.equal(await svg.locator("polyline").count(),2);
         await click("四图");await viewport(1280,790);await screenshot("detail-four");
-        await page.keyboard.press("Escape");await click("切换主题");await el("html:not(.light)").waitFor();
+        await page.keyboard.press("Escape");await toggleTheme(page);await el("html:not(.light)").waitFor();
         await el("#page tbody tr").first().click();await el("#orderChart [data-tool=undo]:enabled").waitFor();
         assert.equal(await el("#candles svg").count(),4);
         await click("5m");await viewport(1440,900);await fit("detail dark");await screenshot("detail");

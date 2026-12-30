@@ -1,0 +1,109 @@
+"use strict";
+
+// Tabs and the launcher share one ordered list of destinations.
+const menu = {
+    "复盘": {home:"复盘总览", market:"行情回放", calendar:"交易日历", gallery:"截图复盘", diary:"心得日记"},
+    "训练": {training:"决策训练", portrait:"个人画像", strategies:"策略研究"},
+    "分析": {risk:"回撤与成本", compare:"分组对照", behavior:"交易习惯", lab:"规则实验"},
+    "交易管理": {orders:"订单管理", contracts:"合约管理", wallet:"钱包记录"}
+};
+const nav = Object.assign({}, ...Object.values(menu));
+const navGroups = Object.entries(menu).map(([group, pages]) => [group, Object.keys(pages)]);
+
+function createLauncher(current, open, openNew, saved, saveLayout) {
+    const tools = $("#tools"), search = $("#tool-search"), drawer = $("#tool-drawer");
+    const aliases = {diary:"心得日志", gallery:"复盘截图", market:"K线 回放", lab:"实验室", wallet:"余额 充值 出金"};
+    const catalog = navGroups.flatMap(([group, keys]) => keys.map(key => ({
+        key, words:[group, key, nav[key], aliases[key]].join(" ").toLowerCase()
+    })));
+    let layout = normalizeLayout(saved);
+    let masked = false;
+
+    // Search the entire catalog, even when no shortcuts are pinned.
+    const tiles = new Map();
+    function tileFor(key) {
+        if (!tiles.has(key)) {
+            const tile = document.createElement("button");
+            tile.className = "tool";
+            tile.dataset.tool = key;
+            tile.title = nav[key]+" · Ctrl + 单击在新标签页打开";
+            tile.innerHTML = '<span class="miniature">'+menuPreview(key)+'</span>'+
+                '<span class="tool-icon" aria-hidden="true">'+toolSymbol(key)+'</span>'+
+                '<span class="tool-name">'+nav[key]+'</span>';
+            tiles.set(key, tile);
+        }
+        return tiles.get(key);
+    }
+    function filterTools() {
+        const term = search.value.trim().toLowerCase();
+        const keys = term ? catalog.filter(item => item.words.includes(term)).map(item => item.key) : layout.tools;
+        tools.style.setProperty("--columns",layout.columns);
+        tools.replaceChildren(...keys.map(tileFor));
+        $("#no-results").hidden = !term || keys.length>0;
+        $("#empty-tools").hidden = !!term || keys.length>0;
+    }
+    function onSearch() { current().query = search.value; filterTools(); }
+    search.oninput = onSearch;
+    search.onkeydown = event => {
+        if (event.key==="Enter" && !event.isComposing) tools.firstElementChild?.click();
+    };
+    $("#no-results button").onclick = () => {
+        search.value = "";
+        onSearch();
+        search.focus();
+    };
+
+    drawer.innerHTML = '<div class="drawer-top"><h2 id="drawer-title" tabindex="-1" autofocus>全部工具</h2>'+
+        '<button class="drawer-close" aria-label="关闭" title="关闭 (Esc)">'+icon("close")+'</button></div>'+
+        '<div class="drawer-list">'+navGroups.map(([group,keys]) =>
+            '<section><h3>'+group+'</h3>'+keys.map(key =>
+                '<button data-tool="'+key+'" title="Ctrl + 单击在新标签页打开">'+icon(key)+nav[key]+'</button>'
+            ).join("")+'</section>'
+        ).join("")+'</div>';
+    $("#show-tools").onclick = () => {
+        drawer.showModal();
+        drawer.querySelector(".drawer-list").scrollTop = 0;
+    };
+    drawer.querySelector(".drawer-close").onclick = () => drawer.close();
+    function navigate(event) {
+        const button = event.target.closest("[data-tool]");
+        if (!button || event.button>1) return;
+        event.preventDefault();
+        if (drawer.open) drawer.close();
+        (event.ctrlKey || event.button===1 ? openNew : open)(button.dataset.tool);
+    }
+    tools.onclick = tools.onauxclick = drawer.onclick = drawer.onauxclick = navigate;
+
+    const mask = $("#mask-amounts");
+    function summary() {
+        mask.hidden = !layout.metrics.length;
+        mask.title = masked ? "显示数据" : "隐藏数据";
+        mask.setAttribute("aria-label",mask.title);
+        mask.innerHTML = overviewEye(masked);
+        renderOverview(layout.metrics, masked, open);
+        if (!layout.metrics.length) {
+            $("#summary").innerHTML = '<button id="empty-summary">'+icon("plus")+'选择概览卡片</button>';
+            $("#empty-summary").onclick = () => customize("metrics");
+        }
+    }
+    mask.onclick = () => { masked = !masked; summary(); };
+    function customize(section) {
+        editLayout(layout, section, next => {
+            layout = next;
+            current().query = "";
+            saveLayout(layout);
+            show();
+        });
+    }
+    $("#layout-settings").innerHTML = icon("settings");
+    $("#layout-settings").onclick = () => customize("metrics");
+    $("#empty-tools").insertAdjacentHTML("afterbegin",icon("plus"));
+    $("#empty-tools").onclick = () => customize("tools");
+
+    function show() {
+        search.value = current().query;
+        filterTools();
+        summary();
+    }
+    return show;
+}

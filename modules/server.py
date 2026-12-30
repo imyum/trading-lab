@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 from secrets import token_urlsafe
 from threading import Event, Lock, Thread
 
@@ -21,6 +22,7 @@ from .contracts import (base_code, change_contracts, fetch_watchlist, instrument
 from .market import DAY, candles, required_days
 from .orders import Inputs, Rates, Settings, zone, parse_time
 from .research import Research
+from .splash_market import SplashMarket, normalize_market
 from .storage import Storage, atomic_write
 from .wallet import Wallet, previous_closes
 
@@ -30,8 +32,13 @@ STATIC = {
         "analytics.js", "app.js", "charts.js", "dates.js", "diary.js", "optimizer.js",
         "pickers.js", "portrait.js", "practice.js", "quill.js", "quotes.js", "research.js",
         "splash.js", "strategies.js", "trade-image.js", "vue.runtime.global.prod.js", "wallet.js",
+        "desktop.js", "launcher.js", "overview.js", "layout.js", "symbols.js", "previews.js",
+        "controls.js", "workspace.js", "dialogs.js", "preferences.js", "splash-chart.js",
     ), "text/javascript; charset=utf-8"),
-    **dict.fromkeys(("studio.css", "diary.css", "research.css", "quill.snow.css"), "text/css; charset=utf-8"),
+    **dict.fromkeys((
+        "studio.css", "diary.css", "research.css", "quill.snow.css", "desktop.css",
+        "workspace.css", "dialogs.css", "layout.css", "preferences.css",
+    ), "text/css; charset=utf-8"),
     "brand.svg": "image/svg+xml; charset=utf-8",
     "trading-lab.ico": "image/x-icon",
 }
@@ -46,13 +53,47 @@ def read_preferences(root):
     return json.loads(path.read_text("utf8")) if path.exists() else {}
 
 
-def light_theme(root):
-    # Keep the native window and first HTML frame in sync, even before the snapshot.
+def startup_preferences(root):
     try:
         prefs = read_preferences(root)
-        return isinstance(prefs, dict) and prefs.get("light") is True
+        return prefs if isinstance(prefs, dict) else {}
     except (OSError, ValueError):
-        return False  # Let the normal snapshot request report a read error.
+        return {}  # Let the normal snapshot request report a read error.
+
+
+def light_theme(root):
+    return startup_preferences(root).get("light") is True
+
+
+COLORS = {"riseColor": "--rise", "fallColor": "--fall"}
+
+
+def valid_color(value):
+    return isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
+
+
+def initial_html(prefs):
+    # The first frame precedes the journal snapshot. Only literal hex colors enter the HTML.
+    attrs = 'class="light" ' if prefs.get("light") is True else ""
+    style = ";".join(f"{prop}:{prefs[key]}" for key, prop in COLORS.items() if valid_color(prefs.get(key)))
+    if style:
+        attrs += f'style="{style}" '
+    html = (ROOT / "studio" / "index.html").read_bytes()
+    return html.replace(b"<html ", b"<html " + attrs.encode(), 1)
+
+
+def appearance_changes(body):
+    if not isinstance(body, dict):
+        raise ValueError("外观设置无效")
+    changes = {}
+    for key in COLORS:
+        if key in body:
+            if not valid_color(body[key]):
+                raise ValueError("请选择有效的涨跌颜色")
+            changes[key] = body[key].lower()
+    if "splashMarket" in body:
+        changes["splashMarket"] = normalize_market(body["splashMarket"])
+    return changes
 
 
 def gap_text(value: Decimal | None) -> str | None:
@@ -79,6 +120,7 @@ class Journal:
     def __init__(self, data, cache=None):
         self.store = Storage(data)
         self.cache = cache or data.parent / ".market-cache"
+        self.splash = SplashMarket(self.cache)
         self.diary = Diary(data / "diary")
         self.columns = data / "order-columns.json"
         self.lock = Lock()
@@ -179,24 +221,15 @@ class Journal:
                 return change_contracts(self.store.root, body, self.store.list_trades(), self.store.read_settings().default_symbol)
             if action == "preferences":
                 prefs = self.preferences()
+                prefs.update(appearance_changes(body))
                 if "light" in body:
                     prefs["light"] = body["light"] is True
-                if "sidebarCollapsed" in body:
-                    prefs["sidebarCollapsed"] = body["sidebarCollapsed"] is True
                 if "chartMode" in body:
                     if type(body["chartMode"]) is not int or body["chartMode"] not in (0, 1, 5, 15, 60):
                         raise ValueError("图表周期无效")
                     prefs["chartMode"] = body["chartMode"]
                 if "chartMA" in body:
                     prefs["chartMA"] = body["chartMA"] is True
-                if "candles" in body:
-                    if body["candles"] not in ("蓝涨橙跌", "红涨绿跌", "绿涨红跌"):
-                        raise ValueError("K 线配色无效")
-                    prefs["candles"] = body["candles"]
-                if "replayAt" in body:
-                    if body["replayAt"] not in ("离场", "挂单"):
-                        raise ValueError("回放起点无效")
-                    prefs["replayAt"] = body["replayAt"]
                 if "hidePlan" in body:
                     prefs["hidePlan"] = body["hidePlan"] is True
                 if "size" in body:
@@ -223,6 +256,9 @@ class Journal:
                 atomic_write(self.columns, encode(keys))
                 return {}
             if action == "settings":
+                appearance = appearance_changes(body.get("appearance", {}))
+                if appearance:
+                    prefs = self.preferences() | appearance
                 rates = Rates(**{k: Decimal(str(v)) for k, v in body["rates"].items()})
                 previous = self.store.read_settings()
                 symbol = body["default_symbol"]
@@ -233,6 +269,12 @@ class Journal:
                     trades = self.store.list_trades()
                     after = trades[-1].id if trades else ""
                 self.store.save_settings(Settings(rates, symbol, body["time_zone"], body["currency"], default_after=after))
+                if appearance:
+                    try:
+                        atomic_write(self.store.root / "studio-preferences.json", encode(prefs))
+                    except OSError:
+                        self.store.save_settings(previous)
+                        raise
                 return {}
             original = None
             trades = self.store.list_trades()
@@ -302,9 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("请求无效或附件总大小超过限制")
                 output = journal.update(path, json.loads(self.rfile.read(length)))
             elif path == "":
-                html = (ROOT / "studio" / "index.html").read_bytes()
-                if light_theme(journal.store.root):
-                    html = html.replace(b"<html ", b'<html class="light" ', 1)
+                html = initial_html(startup_preferences(journal.store.root))
                 return self.send_data(html, "text/html; charset=utf-8")
             elif path in STATIC:
                 return self.send_data((ROOT / "studio" / path).read_bytes(), STATIC[path])
@@ -328,6 +368,14 @@ class Handler(BaseHTTPRequestHandler):
                     output = journal.diary.index() if path == "diary" else journal.diary.read(path[6:])
             elif path == "snapshot":
                 output = journal.snapshot()
+            elif path in ("splash-cache", "splash-market"):
+                # Network I/O stays outside the journal lock and off the startup path.
+                output = journal.splash.quote(startup_preferences(journal.store.root),
+                                              cached_only=path == "splash-cache")
+                try:
+                    return self.send_data(encode(output), "application/json")
+                except ConnectionError:
+                    return  # Manual entry may have cancelled the request.
             elif path == "market":
                 output = journal.market()
             elif path == "progress":

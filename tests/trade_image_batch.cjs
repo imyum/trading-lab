@@ -1,6 +1,6 @@
 "use strict";
 // Read only pixels and the workspace's symbol vocabulary. Scoring runs separately.
-const {chromium}=require("playwright");
+const {chromium}=require("playwright-core");
 const fs=require("node:fs");
 const path=require("node:path");
 

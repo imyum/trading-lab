@@ -29,7 +29,7 @@ globalThis.ResearchUI = (function ResearchUI(){
     const stats=(...items)=>grid("lab-stats",...items);
     const sources=()=>uniq([state.inst,...all.map(x=>x.instrument),...Object.keys(db.contracts).map(k=>k+"-USDT-SWAP")]);
     const pick=()=>select("studyInstrument",sources().map(v=>[v,symbol(v)]),state.inst,"研究合约");
-    const heading=()=>grid("row",pick(),btn("记决策",()=>quick(),"primary","plus"));
+    const heading=()=>pick()+btn("记决策",()=>quick(),"primary","plus");
     const origin=()=>`${symbol(state.inst)}  ·  ${db.settings.time_zone}  ·  独立于总览筛选`;
     const when=ms=>local(ms).slice(5);
     function cleanup(){
@@ -51,8 +51,8 @@ globalThis.ResearchUI = (function ResearchUI(){
     }
     function render(title,sub,body,top=heading,opts={}){
         cleanup();state.where=view;
-        scope="page";actions.page.clear();renderSidebar();
-        $("header").innerHTML=`<div class="lab-heading"><h1>${esc(title)}</h1>${small(sub)}</div>`+(typeof top==="function"?top():top);
+        scope="page";actions.page.clear();desktopTabs.render(view);
+        pageHeading(title,sub,typeof top==="function"?top():top);
         page.innerHTML=`<div class="research ${opts.cls||""}">${body()}</div>`;
         const choice=$("#studyInstrument");
         if(choice)choice.onchange=()=>{
@@ -97,21 +97,16 @@ globalThis.ResearchUI = (function ResearchUI(){
         const x=orderBy(id);return x?btn(esc(label||"#"+x.serial),()=>openOrder(id),"flat link"):small("已移除");
     }
     let overlayDirty=false;
-    function openOverlay(title,content){
+    function openOverlay(title,content,footer){
         clearOverlayCharts();
         overlayDirty=false;
-        scope="zoom";actions.zoom.clear();
-        zoom.classList.add("lab-overlay");
         const canClose=()=>!overlayDirty||confirm("放弃这次尚未保存的决策？");
-        zoom.innerHTML=row("<h2>"+esc(title)+"</h2>",btn("",()=>{if(canClose())zoom.close();},"flat","close").replace("<button",'<button aria-label="关闭"'))+content();
-        scope="page";
+        renderDialog(zoom,title,content,{className:"lab-overlay",canClose,footer});
         zoom.oninput=()=>{if(zoom.querySelector("#decReason"))overlayDirty=true;};
-        zoom.oncancel=ev=>{if(!canClose())ev.preventDefault();};
         zoom.onclose=()=>{
             if(zoom.open)return;clearOverlayCharts();zoom.classList.remove("lab-overlay","chart-overlay");zoom.innerHTML="";actions.zoom.clear();
             zoom.oninput=zoom.oncancel=zoom.onclose=null;overlayDirty=false;
         };
-        if(!zoom.open)zoom.showModal();zoom.scrollTop=0;
     }
     const overlayCharts=[];
     function clearOverlayCharts(){
@@ -169,8 +164,8 @@ globalThis.ResearchUI = (function ResearchUI(){
                 field("把握程度",select("decConfidence",[[0,"未评"],[1,"1 · 很低"],2,3,4,[5,"5 · 很高"]],item?.confidence||0,"把握程度"))),
             field("看到了什么",textArea("decReason",item?.reason,"当时看见的信号，或没做这笔的原因")),
             field("满足什么条件才行动",textArea("decCondition",item?.condition,"例如等下一根收盘确认",2)),
-            field("什么情况说明判断失效",textArea("decInvalid",item?.invalid,"可留空",2)),
-            row(small("只存本机研究档案"),busy("保存决策",async ok=>{
+            field("什么情况说明判断失效",textArea("decInvalid",item?.invalid,"可留空",2))),
+            ()=>small("只存本机研究档案")+busy("保存决策",async ok=>{
                 const time=toLocalTime(val("decTime"));
                 if(!Number.isFinite(time))throw Error("请选择做决定的时间");
                 const data=await request("record",{...(item?idOf(item):{}),inst,time,order:item?.order||x?.id||"",action:val("decAction"),
@@ -181,7 +176,7 @@ globalThis.ResearchUI = (function ResearchUI(){
                 if(panel.open&&x)orderDecisions(x);
                 else if(view==="training"&&state.tab==="decision"&&!state.dirty)practice.home();
                 toast("决策已保存");
-            }))));
+            }));
     }
     function coverageFields(a,b,timeZone=db.settings.time_zone){
         const target=$("#coverageInfo");if(!target)return;

@@ -11,4 +11,22 @@ async function reloadWorkbench(page){
     await enterWorkbench(page);
 }
 
-module.exports={enterWorkbench,reloadWorkbench};
+// Stay in this tab so that switching tools also exercises shared filters and drafts.
+async function openTool(page,name){
+    const home=page.locator("#launchpad");
+    if(!await home.isVisible())await page.locator("#brand-home").click();
+    await home.locator("#show-tools").click();
+    await page.locator("#tool-drawer [data-tool]").filter({hasText:name}).click();
+    await page.locator("#tool-drawer").waitFor({state:"hidden"});
+    await home.waitFor({state:"hidden"});
+    await page.locator("#tabs [role=tab][aria-selected=true]").filter({hasText:name}).waitFor();
+}
+
+async function toggleTheme(page){
+    await page.locator("#more-menu").click();
+    const saved=page.waitForResponse(r=>r.url().endsWith("/preferences")&&r.request().postDataJSON().light!=null);
+    await page.locator("#theme-toggle").click();
+    if(!(await saved).ok())throw new Error("无法保存主题");
+}
+
+module.exports={enterWorkbench,reloadWorkbench,openTool,toggleTheme};

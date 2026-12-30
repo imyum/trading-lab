@@ -99,7 +99,7 @@ globalThis.LabPractice=function(ui){
         listen(document,"keydown",ev=>{
             if(ev.isComposing||ev.repeat||panel.open||zoom.open||ev.ctrlKey||ev.altKey||ev.metaKey||ev.target.closest("input,textarea,select,[contenteditable]"))return;
             if(/^[1-4]$/.test(ev.key)){ev.preventDefault();choose(+ev.key-1);}
-            if(ev.key==="Enter"&&choice&&!ev.target.closest(".lc-bar,.lc-pen,header,aside")){ev.preventDefault();lock.click();}
+            if(ev.key==="Enter"&&choice&&!ev.target.closest(".lc-bar,.lc-pen,header,#titlebar,#options")){ev.preventDefault();lock.click();}
         });
     }
     function compared(x,i){

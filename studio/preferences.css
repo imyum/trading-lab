@@ -1,0 +1,54 @@
+/* Sharing a grid cell makes the dialog size stable while switching panes. */
+.settings-dialog .dialog-body {padding:0;--layout-pad:var(--dialog-pad)}
+.settings-dialog .layout-toolbar {position:sticky;top:0;background:var(--card);z-index:1}
+.preference-panes {display:grid;padding:16px var(--dialog-pad) 22px}
+.preference-panes > section {
+    grid-area:1/1;
+    display:grid;
+    align-content:start;
+    min-width:0;
+    gap:12px;
+}
+.preference-panes > section[inert] {visibility:hidden}
+.preference-panes > section + section {padding-top:5px}
+.settings-dialog .color-tools {display:flex;gap:4px;margin-right:-8px}
+.settings-dialog .color-tools button {font-size:12px}
+.color-field {
+    display:flex;
+    align-items:center;
+    border:1px solid var(--border);
+    border-radius:8px;
+    background:color-mix(in srgb,var(--inner) 65%,var(--card));
+}
+.color-field:focus-within {
+    border-color:var(--accent);
+    box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 12%,transparent);
+}
+.color-field input {background:none;border:0}
+.color-field input[type=color] {flex:none;cursor:pointer;padding:7px 0 7px 9px;width:39px;height:38px}
+.color-field input::-webkit-color-swatch-wrapper {padding:0}
+.color-field input::-webkit-color-swatch {border:1px solid #0001;border-radius:5px}
+.color-field input[type=text] {text-transform:uppercase;letter-spacing:.025em;outline:none}
+.settings-dialog [role=alert] {flex:1;min-width:170px;color:var(--ink);overflow-wrap:anywhere}
+.settings-dialog [role=alert]:empty {display:none}
+.settings-dialog .update-switch {
+    display:flex;align-items:center;justify-content:space-between;
+    cursor:pointer;color:var(--ink);font-size:14px
+}
+.update-switch #automatic {
+    appearance:none;margin:0;padding:3px;border:0;width:36px;height:21px;
+    background:var(--muted);border-radius:12px;cursor:pointer
+}
+.update-switch #automatic:checked {background:var(--accent)}
+.update-switch #automatic::before {
+    content:"";display:block;width:15px;height:15px;border-radius:50%;
+    background:white;box-shadow:0 1px 3px #0003;transition:transform .14s
+}
+.update-switch #automatic:checked::before {transform:translateX(15px)}
+.update-switch #automatic:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.settings-dialog #check-update {min-width:92px}
+.settings-dialog .layout-toolbar .segments {flex-wrap:wrap}
+@media (max-width:490px) {
+    .settings-dialog .layout-toolbar button {padding-inline:7px}
+    .settings-dialog .form {grid-template-columns:minmax(0,1fr)}
+}

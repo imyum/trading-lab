@@ -80,7 +80,7 @@ class Studio(unittest.TestCase):
                     urlopen(url + "snapshot", timeout=5)
                 self.assertEqual(error.exception.code, 400)
 
-    def test_sidebar_preferences(self):
+    def test_theme_and_pagination_are_per_journal(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with local_server(root / "one") as url:
@@ -89,7 +89,8 @@ class Studio(unittest.TestCase):
                                       {"X-Trading-Lab": "studio"})
                     with urlopen(request, timeout=5) as response:
                         self.assertEqual(response.status, 200)
-            for name, prefs in (("one", dict(light=True, size=20, sidebarCollapsed=True)), ("two", {})):
+            # A retired sidebar option should not be saved by the new client.
+            for name, prefs in (("one", dict(light=True, size=20)), ("two", {})):
                 with local_server(root / name) as url, urlopen(url + "snapshot", timeout=5) as response:
                     self.assertEqual(json.load(response)["preferences"], prefs)
 

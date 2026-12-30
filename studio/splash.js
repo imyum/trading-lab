@@ -1,5 +1,20 @@
 "use strict";
 
+// The server checks freshness before contacting the exchange. Keep this timer
+// outside the dialog's closure so the SVG can be released on entry.
+const readSplashMarket=(()=>{
+    async function read(path,signal=AbortSignal.timeout(4850)){
+        try{
+            const response=await fetch(path,{cache:"no-store",signal});
+            if(response.ok)return await response.json();
+        }catch{/* Quotes are optional. Entry never waits for a refresh. */}
+    }
+    const refresh=()=>read("splash-market");
+    document.addEventListener("splash-market-changed",refresh);
+    setInterval(refresh,60*60*1000);
+    return read;
+})();
+
 // Only an explicit theme change replays the introduction.
 (()=>{
     const splash=document.createElement("dialog");
@@ -8,38 +23,18 @@
     const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
     const root=document.documentElement;
 
-    // Screen-space closes. Keep the swing highs and pullbacks, vary the bodies and wicks.
-    const closes=[
-        377,388,367,335,345,316,287,271,290,279,306,324,301,310,274,
-        240,251,225,192,170,184,211,174,152,166,144,119,105,134,124,
-        151,169,155,183,165,131,105,117,87,64,80,97,73,83,46
-    ].map(y=>y+Math.random()*8-4);
-    const mid=Math.floor(closes.length/2);
-    const candles=closes.map((close,i)=>{
-        const open=closes[i-1]??396;
-        const recent=closes.slice(Math.max(0,i-4),i+1);
-        return {x:420+(i-mid)*17,y:Math.min(open,close),height:Math.abs(open-close),
-            direction:close<open?"rise":"fall",average:recent.reduce((a,b)=>a+b)/recent.length};
-    });
-    const wick=()=>4+Math.random()*14;
-    const bars=candles.map(c=>`<g class="candle ${c.direction}" transform="translate(${c.x} ${c.y})">
-        <path d="M0 ${-wick()}V${c.height+wick()}" stroke="currentColor" stroke-width="1.6"/>
-        <rect x="-4" width="8" height="${c.height}" fill="currentColor"/>
+    const sample=splashChart.sample(),mid=Math.floor(sample.length/2);
+    const width=7,x=i=>420+(i-mid)*12.8;
+    const bodyHeight=c=>Math.max(1.5,Math.abs(c.open-c.close));
+    const bars=sample.map(()=>`<g class="candle">
+        <path stroke="currentColor" stroke-width="1.6"/>
+        <rect x="${-width/2}" width="${width}" fill="currentColor"/>
     </g>`);
-    // Join midpoints with smooth bends around the five-candle average.
-    const curve=candles.map(({x,average},i)=>{
-        if(!i)return `M${x} ${average}`;
-        const next=candles[i+1];
-        if(!next)return `L${x} ${average}`;
-        return `Q${x} ${average} ${(x+next.x)/2} ${(average+next.average)/2}`;
-    }).join("");
-    // The final pen move anchors the bounds at the origin without drawing a line.
-    // WebView2 can then paint the stroke without resampling a fractional layer offset.
     splash.innerHTML=`<div class="splash-art">
     <svg class="market" viewBox="0 0 840 460" aria-hidden="true">
         <rect class="plate" x="292" y="102" width="256" height="256" fill="#000"/>
         ${bars.join("")}
-        <path class="average" d="${curve}M0 0"/>
+        <path class="average"/>
     </svg>
     <svg class="wordmark" viewBox="0 0 320 200" aria-hidden="true">
         <text class="trading" x="318" y="78" text-anchor="end">Trading</text>
@@ -61,8 +56,8 @@
         fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 10h14m-6-6 6 6-6 6"/>
     </svg>
-    <svg class="countdown" aria-hidden="true" viewBox="0 0 126 44">
-        <path pathLength="1" d="M63 1H104a21 21 0 0 1 0 42H22a21 21 0 0 1 0-42Z"/>
+    <svg class="countdown" aria-hidden="true" viewBox="0 0 100 2" preserveAspectRatio="none">
+        <path pathLength="1" d="M0 1H100"/>
     </svg></button>
     </div>`;
     const find=selector=>splash.querySelector(selector);
@@ -81,10 +76,10 @@
     let ready=false,finished=false,closing=false,changing=false,countdown;
     function startCountdown(){
         if(!ready||!finished||closing||changing||countdown)return;
-        // The perimeter is the clock. Keep the repeating arrow out of the completion gate.
-        const ring=animate(find(".countdown path"),[{strokeDashoffset:1},{strokeDashoffset:0}],0,4000,"linear");
-        countdown=ring;
-        ring.onfinish=()=>{if(countdown===ring)enter();};
+        if(root.dataset.manualSplash==="true")return;
+        const line=animate(find(".countdown path"),[{strokeDashoffset:1},{strokeDashoffset:0}],0,4000,"linear");
+        countdown=line;
+        line.onfinish=()=>{if(countdown===line)enter();};
     }
     splash.addEventListener("workbench-ready",()=>{
         ready=true;
@@ -93,6 +88,8 @@
     async function enter(){
         if(closing)return;
         closing=true;
+        request.abort();
+        cancelAnimationFrame(frame);
         countdown?.pause();
         try{
             if(!reduced)await animate(splash,[{opacity:1},{opacity:0}],0,180,"ease-in-out").finished;
@@ -114,22 +111,49 @@
     animate(find(".plate"),[{opacity:1},{opacity:0,transform:reduced?"none":"translateY(-48px) scale(.54)"}],
         180,reduced?(unfold-180)/2:unfold-180,settle);
 
+    const market=find(".market"),average=find(".average");
+    const wordmark=find(".wordmark");
+    let current;
+    const parts=Array.from(market.querySelectorAll(".candle"),group=>({
+        group,body:group.querySelector("rect"),stem:group.querySelector("path")
+    }));
+    const top=c=>(c.open+c.close-bodyHeight(c))/2;
+    function paint(chart,state){
+        current=chart;
+        if(market.dataset.market!==state)market.dataset.market=state;
+        let curve="";
+        chart.forEach((c,i)=>{
+            const {group,body,stem}=parts[i],y=top(c);
+            // Interpolate the two prices independently. A reversal first shrinks to a doji.
+            const direction=c.close<=c.open?"rise":"fall";
+            if(!group.classList.contains(direction))group.setAttribute("class","candle "+direction);
+            group.setAttribute("transform",`translate(${x(i)} ${y})`);
+            body.setAttribute("height",bodyHeight(c));
+            stem.setAttribute("d",`M0 ${c.high-y}V${c.low-y}`);
+            const next=chart[i+1];
+            if(!i)curve=`M${x(i)} ${c.average}`;
+            else if(!next)curve+=`L${x(i)} ${c.average}`;
+            else curve+=`Q${x(i)} ${c.average} ${(x(i)+x(i+1))/2} ${(c.average+next.average)/2}`;
+        });
+        average.setAttribute("d",curve);
+    }
+    paint(sample,"sample");
+
     // The three central bodies start at the exact positions of the white bars in brand.svg.
     const mark=[[58,121,31,77],[112,86,32,112],[167,43,31,81]];
-    splash.querySelectorAll(".candle").forEach((group,i)=>{
-        const index=i-mid,distance=Math.abs(index),c=candles[i];
-        const body=group.querySelector("rect"),stem=group.querySelector("path");
+    parts.forEach(({body,stem},i)=>{
+        const index=i-mid,distance=Math.abs(index),c=sample[i];
         if(distance<=1){
-            const [x,y,w,h]=mark[index+1];
-            const from=`translate(${292+x+w/2-c.x}px,${102+y-c.y}px) scale(${w/8},${h/c.height})`;
+            const [left,y,w,h]=mark[index+1];
+            const from=`translate(${292+left+w/2-x(i)}px,${102+y-top(c)}px) scale(${w/width},${h/bodyHeight(c)})`;
             const start={transform:from,fill:"#fff"};
             const end={transform:"none",fill:"currentColor"};
             animate(body,reduced?[start,{...start,opacity:0},{...end,opacity:0},end]:[start,end],
-                180,unfold-180,settle);
+                180,unfold-180,settle,"backwards");
             animate(stem,[{opacity:0},{opacity:1}],490,200);
         }else{
             const delay=unfold+(distance-2)*20;
-            const from=`translate(${-Math.sign(index)*13}px,${c.height/2}px) scale(.5,.05)`;
+            const from=`translate(${-Math.sign(index)*13}px,${bodyHeight(c)/2}px) scale(.5,.05)`;
             animate(body,[{opacity:0,transform:reduced?"none":from},{opacity:1,transform:"none"}],delay,215);
             animate(stem,[{opacity:0},{opacity:1}],delay+65,165);
         }
@@ -177,6 +201,35 @@
         animate(find("figure"),fade,1540,450);
     }
 
+    // Never hold up the introduction or auto-entry for a slow or unavailable feed.
+    const request=new AbortController();
+    let target,frame,started=performance.now();
+    function showMarket(){
+        if(!target||closing||changing)return;
+        // A refresh may arrive mid-transition. Resume from the actual visible frame.
+        cancelAnimationFrame(frame);
+        const from=current,{chart,source}=target;
+        wordmark.classList.toggle("left",splashChart.wordmarkOnLeft(chart));
+        const start=Math.max(started+unfold,performance.now());
+        function tick(time){
+            const t=Math.min(1,(time-start)/(reduced?240:1080));
+            if(t>=0){
+                const state=t===1?source:"transition";
+                if(reduced){
+                    market.style.opacity=Math.abs(1-2*t);
+                    paint(t<.5?from:chart,state);
+                }else paint(splashChart.interpolate(from,chart,t),state);
+            }
+            if(t<1)frame=requestAnimationFrame(tick);
+        }
+        frame=requestAnimationFrame(tick);
+    }
+    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(4850)]);
+    splashChart.load(path=>readSplashMarket(path,signal),(chart,source)=>{
+        target={chart,source};
+        showMarket();
+    });
+
     // Reuse the same candles, quote and letter positions when comparing themes.
     const intro=art.getAnimations({subtree:true});
     async function waitForIntro(){
@@ -212,6 +265,7 @@
     theme.addEventListener("click",async()=>{
         if(changing||closing)return;
         changing=true;
+        cancelAnimationFrame(frame);
         countdown?.cancel();
         countdown=null;
         const light=root.classList.toggle("light");
@@ -221,12 +275,16 @@
         await unfoldCurtain();
         if(closing)return;
         setPalette(light);
+        market.style.opacity="";
+        paint(sample,"sample");
         finished=false;
         for(const animation of intro){
             animation.currentTime=0;
             animation.play();
         }
         changing=false;
+        started=performance.now();
+        showMarket();
         waitForIntro();
     });
 })();

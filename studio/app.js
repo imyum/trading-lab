@@ -17,50 +17,13 @@ const directionClass=v=>v==="做多"?"pos":v==="做空"?"neg":"";
 const money=()=>esc(db.settings.currency);
 const stamp=t=>t?t.slice(0,16).replace("T"," "):"—";
 const uniq=a=>[...new Set(a.filter(Boolean))];
-const icons={
-    training:"M12 2a10 10 0 1 0 10 10M12 7a5 5 0 1 0 5 5M12 12l8-8m-4-1v5h5",
-    portrait:"M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21a8 7 0 0 1 16 0M18 12l2 2 3-4",
-    strategies:"M4 3v15a2 2 0 0 0 2 2h15M8 15l4-5 4 2 5-8m-5 0h5v5",
-    home:"M3 3h7v7H3z M14 3h7v4h-7z M3 14h7v7H3z M14 11h7v10h-7z",
-    contracts:"M4 5h2m4 0h10M4 12h2m4 0h10M4 19h2m4 0h10",
-    market:"M5 2v5m0 9v6M2 7h6v9H2zM16 2v3m0 10v7M13 5h6v10h-6z",
-    compare:"M3 19V9h4v10z M10 19V3h4v16z M17 19v-6h4v6z",
-    behavior:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2",
-    risk:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6",
-    lab:"M8 3h8m-6 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8",
-    calendar:"M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 14h1m5 0h1m-7 3h1",
-    diary:"M5 3h13a2 2 0 0 1 2 2v16H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3M3 18q0-3 3-3h14M8 8h7M8 11h4",
-    gallery:"M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5M16 8h.2",
-    wallet:"M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h16V8h-1M21 12h-5v4h5",
-    orders:"M5 3h14v18H5zM9 8h6M9 12h6M9 16h4",
-    filter:"M2 5h20l-8 9v5l-4 2v-7z",plus:"M12 4v16M4 12h16",close:"M5 5l14 14M5 19 19 5",
-    settings:"M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
-    theme:"M20 14a9 9 0 0 1-10-11A9.4 9.4 0 1 0 20 14z",sync:"M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6",
-    arrow:"M5 12h14m-6-6 6 6-6 6",play:"M6 4v16l14-8z"
-};
-const icon=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>';
-let db, all=[], filtered=[], valid=[], matched=[], markets=new Map(), barCount=0, view="home", filters={}, offset=0;
+let db, all=[], filtered=[], valid=[], matched=[], markets=new Map(), barCount=0, view="new", filters={}, offset=0;
 let scope="page",seq=0,actions={page:new Map(),comparison:new Map(),panel:new Map(),zoom:new Map()};
 function act(fn){const id=scope+"-"+(++seq);actions[scope].set(id,fn);return 'data-act="'+id+'"';}
-const btn=(s,fn,cls="",i="")=>'<button type="button" class="'+cls+'" '+act(fn)+'>'+(i?icon(i):"")+s+'</button>';
-const segments=(options,value,fn)=>'<div class="segments">'+options.map(v=>btn(esc(v),()=>fn(v),v===value?"active":"")).join("")+'</div>';
-function choiceField(id,items,value,title,free=false,placeholder=""){
-    return '<tl-choice id="'+id+'" data-items="'+esc(JSON.stringify(items))+'" data-value="'+esc(value)+
-        '" data-title="'+esc(title)+'" data-placeholder="'+esc(placeholder)+'" '+(free?"data-free":"")+'></tl-choice>';
-}
-function sel(id,options,value="",blank=null){
-    const items=options.map(v=>[v,v]);
-    if(blank!=null)items.unshift(["",blank]);
-    const title=({pickA:"对照组 A",pickB:"对照组 B",month:"月份"})[id]||"选择";
-    return choiceField(id,items,items.some(([v])=>v===value)?value:items[0]?.[0]||"",title);
-}
-const suggest=(id,options,value,title,placeholder="")=>choiceField(id,uniq(options).map(v=>[v,v]),value,title,true,placeholder);
-const field=(label,input)=>input.startsWith("<tl-")?
-    '<div class="tl-field">'+esc(label)+input.replace('data-title="选择"','data-title="'+esc(label)+'"')+'</div>':
-    '<label>'+label+input+'</label>';
-function dateField(id,label,value="",timed=false){
-    return field(label,'<tl-date id="'+id+'" data-title="'+label+'" data-value="'+esc(value)+'" '+(timed?'data-time':'')+'></tl-date>');
-}
+const {icon,btn,segments,choiceField,sel,suggest,field,dateField,inp,area,pageHeading}=createControls({act,esc,uniq});
+const {row,card,empty,pill,tile,kpis,grid,line,story,table,tr}=createWorkspace({act,esc});
+const LabDialogs=createDialogs({esc,icon});
+
 function dateContext(id,paired,label){
     const el=$("#"+id);
     el.context=()=>{
@@ -75,30 +38,24 @@ function endAfter(minutes){
     if(!start.checkValidity()||!start.value)return toast("请先填写完整挂单时间");
     $("#exit_time").value=LabDates.addMinutes(start.value,minutes);
 }
-const inp=(id,v="",type="text",attr="")=>'<input id="'+id+'" type="'+type+'" value="'+esc(v)+'" '+attr+'>';
-const area=(id,v="",rows=3)=>'<textarea rows="'+rows+'" id="'+id+'">'+esc(v)+'</textarea>';
 const val=id=>(panel.open&&panel.querySelector("#"+id)||$("#"+id)).value;
-const row=(a,b)=>'<div class="between">'+a+b+'</div>';
-const card=(title,body,right="")=>'<div class="card">'+(title?row("<h2>"+title+"</h2>",right):"")+body+'</div>';
-const empty=(text="此范围暂无符合条件的交易")=>'<div class="empty">'+text+'</div>';
-const pill=(v,cls="")=>'<span class="pill '+cls+'">'+esc(v)+'</span>';
-const tile=(label,value,detail,fn,extra="")=>'<div class="kpi" '+(fn?act(fn):"")+'><small>'+label+'</small><b>'+value+'</b><small>'+detail+'</small>'+extra+'</div>';
-const kpis=(...a)=>'<div class="kpis">'+a.join("")+'</div>';
-const grid=(cls,...a)=>'<div class="'+cls+'">'+a.join("")+'</div>';
-const line=(a,b,fn)=>'<div class="line between" '+(fn?act(fn):"")+'><span>'+a+'</span><span>'+b+'</span></div>';
-const story=(title,detail,right,fn)=>'<button class="story" '+act(fn)+'>'+row("<strong>"+title+"</strong>",right)+"<p>"+detail+"</p></button>";
-const table=(headers,contents)=>'<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join("")+'</tr></thead><tbody>'+contents+'</tbody></table></div>';
-const tr=(values,fn)=>'<tr '+(fn?act(fn):"")+'>'+values.map(x=>'<td>'+x+'</td>').join("")+'</tr>';
-function modal(title,content,wide=false){
+function renderDialog(target,title,content,options){
+    LabPickers.close();
+    const previous=scope;
+    scope=target.id;
+    actions[scope].clear();
+    try{
+        LabDialogs.open(target,title,content,options);
+        $("#tip").style.display="none";
+    }finally{scope=previous;}
+}
+function modal(title,content,options){
     clearReplay();
     refreshMarketPanel=null;
-    LabPickers.close();stopPlay();scope="panel";actions.panel.clear();
-    panel.className=wide?"wide":"";
-    panel.innerHTML=row("<h2>"+esc(title)+"</h2>",btn("",()=>panel.close(),"flat","close"))+content();
-    scope="page";
-    if(!panel.open)panel.showModal();$("#tip").style.display="none";
-    panel.scrollTop=0;
+    panel.onpaste=null;
+    renderDialog(panel,title,content,options);
 }
+const cancelDialog=()=>btn("取消",()=>panel.close(),"flat");
 const toastEl=$("#toast");
 let toastTimer,playTimer;
 function toast(text){
@@ -113,7 +70,8 @@ function api(path,body){
     activeWrites++;
     return requestJSON(path,body).finally(()=>activeWrites--);
 }
-window.workbenchClose=()=>{
+window.workbenchClose=async skipSession=>{
+    if(!skipSession&&desktopTabs&&!await desktopTabs.flush())return "session-failed";
     if(activeWrites)return "saving";
     if(!ResearchUI.closeReady())return "failed";
     return window.diaryClose?.()??"ready";
@@ -130,16 +88,22 @@ document.addEventListener("click",async e=>{
     const id=target.dataset.act,fn=actions[id.split("-")[0]].get(id);
     if(fn)try{await fn(e);}catch(err){toast(err.message);console.error(err);}
 });
-panel.onclose=()=>{if(panel.open)return;refreshMarketPanel=null;actions.panel.clear();clearReplay();};
-const nav={home:"复盘总览",market:"行情回放",contracts:"合约管理",compare:"分组对照",behavior:"交易习惯",risk:"回撤与成本",lab:"规则实验",calendar:"交易日历",gallery:"截图复盘",diary:"心得日记",orders:"订单管理",wallet:"钱包记录"};
+panel.onclose=()=>{
+    if(panel.open)return;
+    refreshMarketPanel=panel.onpaste=null;
+    actions.panel.clear();clearReplay();
+    if(panel.contains(toastEl))document.body.append(toastEl);
+    panel.replaceChildren();
+};
 const views={home,market:marketPage,compare,behavior,risk,lab,calendar,gallery,orders:ledger,wallet:walletPage};
-Object.assign(nav,{training:"决策训练",portrait:"个人画像",strategies:"策略研究"});
 let unit="净 R", mode="累计收益", sortKey="start",descending=true,month="",selectedStart="",reviewMode="全部";
-async function go(key){
-    if(view==="diary"&&(key===view||!await DiaryUI.leave()))return;
-    if(!ResearchUI.leave())return;
+async function go(key,activate){
+    if(view==="diary"&&((key===view&&!activate)||!await DiaryUI.leave()))return false;
+    if(!ResearchUI.leave())return false;
+    activate?.();
     panel.close();view=key;draw();window.scrollTo(0,0);
     if(key==="market")autoSyncMarket(all);
+    return true;
 }
 function updateExcursion(x){
     x.exc=excursion(x,markets.get(x.instrument)?.index||new Map());
@@ -167,6 +131,13 @@ function setMarket({series}){
         barCount+=rows.length;
     }
 }
+function applyAppearance(prefs){
+    const root=document.documentElement.style;
+    for(const [name,value] of [["--rise",prefs.riseColor],["--fall",prefs.fallColor]]){
+        if(typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value))root.setProperty(name,value);
+        else root.removeProperty(name);
+    }
+}
 async function load(redraw=true){
     const first=!db;
     const next=await api("snapshot");
@@ -175,44 +146,10 @@ async function load(redraw=true){
         if(!syncing)syncStatus="";
     }
     db=next;
+    applyAppearance(db.preferences);
     if(first)db.preferences.light=document.documentElement.classList.contains("light");
     prepare();if(redraw)draw();
     if(first)autoSyncMarket(all);
-}
-const navGroups=[
-    ["复盘",["home","market","calendar","gallery","diary"]],
-    ["训练",["training","portrait","strategies"]],
-    ["分析",["risk","compare","behavior","lab"]],
-    ["交易管理",["orders","contracts","wallet"]]
-];
-const narrowWindow=matchMedia("(max-width: 1020px)");
-let narrowPinned=false;
-function syncSidebar(){
-    const compact=db.preferences.sidebarCollapsed===true||(narrowWindow.matches&&!narrowPinned);
-    document.documentElement.classList.toggle("compact",compact);
-    const toggle=$("#rail-toggle");
-    toggle.title=compact?"固定展开侧栏":"收起侧栏";
-    toggle.setAttribute("aria-label",toggle.title);
-    toggle.setAttribute("aria-expanded",String(!compact));
-}
-narrowWindow.onchange=()=>{
-    narrowPinned=false;
-    if($("#rail-toggle"))syncSidebar();
-};
-async function toggleSidebar(){
-    const button=$("#rail-toggle"), sidebarCollapsed=!document.documentElement.classList.contains("compact");
-    button.disabled=true;
-    try{
-        db.preferences=await api("preferences",{sidebarCollapsed});
-        narrowPinned=narrowWindow.matches&&!sidebarCollapsed;
-        // The pointer is still over the wide header when the user clicks collapse.
-        const aside=$("aside");
-        if(sidebarCollapsed&&aside.matches(":hover")&&!button.matches(":focus-visible")){
-            aside.classList.add("just-closed");
-            aside.addEventListener("pointerleave",()=>aside.classList.remove("just-closed"),{once:true});
-        }
-        syncSidebar();
-    }finally{button.disabled=false;}
 }
 // Serialize theme changes even if a second toggle arrives while the journal is busy.
 let themeWrite=Promise.resolve();
@@ -225,21 +162,6 @@ function saveTheme(light){
 document.addEventListener("splash-theme",event=>{
     saveTheme(event.detail).catch(err=>toast(err.message));
 });
-function renderSidebar(){
-    $("aside").innerHTML='<div class="brand"><img src="brand.svg" alt="" width="32" height="32"><span>Trading Lab</span>'+
-        '<button id="rail-toggle" '+act(toggleSidebar)+'><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></svg></button></div>'+
-        '<nav aria-label="工作台">'+navGroups.map(([label,keys])=>'<div class="navtitle"><span>'+label+'</span></div>'+
-            keys.map(k=>'<button title="'+nav[k]+'" '+act(()=>go(k))+(view===k?' class="active" aria-current="page"':'')+'>'+
-                icon(k)+'<span>'+nav[k]+'</span></button>').join("")).join("")+'</nav>'+
-        '<footer>'+btn("<span>切换主题</span>",async e=>{
-            const b=e.target.closest("button");b.disabled=true;
-            const light=!document.documentElement.classList.contains("light");
-            try{await saveTheme(light);document.documentElement.classList.toggle("light",light);}
-            finally{b.disabled=false;}
-        },"","theme")+
-        btn("<span>偏好设置</span>",settings,"","settings")+'</footer>';
-    syncSidebar();
-}
 function draw(){
     cancelLedgerDrag?.();
     LabPickers.close();scope="page";actions.page.clear();actions.comparison.clear();
@@ -255,19 +177,23 @@ function draw(){
     valid=filtered.filter(x=>x.valid);matched=valid.filter(x=>x.exc.match);
     checkSearch();
     const days=valid.map(x=>x.day).filter(Boolean).sort();
-    renderSidebar();
+    if(desktopTabs.render(view)){desktopTabs.showHome();return;}
     if(ResearchUI.handles(view)){ResearchUI.mount(view);return;}
     if(view==="diary"){DiaryUI.show();return;}
     if(view==="contracts"){contractPage();return;}
     if(view==="wallet"){
-        $("header").innerHTML=row("<h1>钱包记录</h1>",pill("本地模拟 · "+db.settings.time_zone))+
-            grid("row",btn("模拟出金",()=>transferDialog("withdraw")),btn("模拟充值",()=>transferDialog("deposit"),"primary","plus"));
+        pageHeading(nav.wallet,"本地模拟 · "+db.settings.time_zone,
+            btn("模拟出金",()=>transferDialog("withdraw"))+btn("模拟充值",()=>transferDialog("deposit"),"primary","plus"));
+
         page.innerHTML=grid("grid",walletPage());return;
     }
     const active=Object.values(f).some(Boolean);
-    $("header").innerHTML='<div><h1>'+nav[view]+'</h1><small>'+(days.length?days[0]+"　—　"+days.at(-1)+"　 / 　":"")+valid.length+' 笔有效交易　·　'+esc(db.settings.time_zone)+'</small></div>'+
-        grid("row",active?btn("清除筛选",()=>{filters={};ledgerPage=1;draw();},"flat"):"",
-        btn("筛选"+(active?" · "+filtered.length:""),filterPanel,active?"emphasis":"","filter"),btn("新增订单",()=>edit(),"primary","plus"));
+    const range=days.length?days[0]+"　—　"+days.at(-1)+"　 / 　":"";
+    pageHeading(nav[view],range+valid.length+" 笔有效交易　·　"+db.settings.time_zone,
+        (active?btn("清除筛选",()=>{filters={};ledgerPage=1;draw();},"flat"):"")+
+        btn("筛选"+(active?" · "+filtered.length:""),filterPanel,active?"emphasis":"","filter")+
+        btn("新增订单",()=>edit(),"primary","plus"));
+
     page.innerHTML='<div class="grid">'+(valid.length||["home","orders","gallery","market","calendar"].includes(view)?views[view]():empty("暂无有效交易。检查筛选，或从订单管理补录成交信息。"))+'</div>';
     if(view==="compare"&&valid.length)bindComparison();
     if(view==="orders"){bindPager();bindLedgerDrag();}
@@ -296,8 +222,10 @@ function filterPanel(){
         ...Object.entries(keys).map(([k,l])=>field(l,sel(k,uniq(all.map(x=>x[k])),f[k],"全部"))),
         field("标签",sel("tag",uniq(all.flatMap(x=>x.tags)),f.tag,"全部")),
         reviewFilter("grade","执行评级",grades),reviewFilter("mistake","失误类型",mistakes),
-        '<small class="full">不勾选表示不限。同一项内匹配任一选项，执行评级与失误类型需同时符合。</small>',
-        '<div><label><span>'+inp("untagged","","checkbox",f.untagged?"checked":"")+' 仅无标签</span></label></div>',
+        '<small class="full">未勾选时不限。同一项内匹配任一选项，执行评级与失误类型需同时符合。</small>'),{
+        className:"filters-dialog",
+        footer:()=>'<label class="dialog-check">'+inp("untagged","","checkbox",f.untagged?"checked":"")+'仅无标签</label>'+
+        cancelDialog()+
         btn("应用筛选",()=>{
             if(!$("#from").checkValidity()||!$("#to").checkValidity())return;
             const next=Object.fromEntries([...Object.keys(keys),"tag","from","to","q"].map(k=>[k,val(k)]));
@@ -309,7 +237,8 @@ function filterPanel(){
             next.untagged=$("#untagged").checked;if(next.untagged)next.tag="";
             if(val("basis")==="平仓")next.basis="平仓";
             filters=next;ledgerPage=1;panel.close();draw();
-        },"primary")));
+        },"primary")
+    });
     dateContext("from","to","同截止日");
     dateContext("to","from","同起始日");
 }
@@ -502,7 +431,7 @@ const standard=[["挂单时间",x=>stamp(x.openText)],["标的",x=>esc(x.symbol)
 const excursionCols=[["等候 min",x=>fmt(x.exc.wait,0)],["持仓 min",x=>fmt(x.exc.minutes,0)],["MFE",x=>num(x.exc.mfe)],["MAE",x=>num(x.exc.mae==null?null:-x.exc.mae)],["回吐 R",x=>adverse(x.exc.gap)],["离场位置",x=>pct(x.exc.position)],["行情",x=>pill(x.exc.match||x.exc.reason,x.exc.match?"":"notice")]];
 function list(title,rows,info=""){
     autoSyncMarket(rows);
-    modal(title+" · "+rows.length+" 笔",()=>info+holdLine(rows,"",false)+orderTable(rows,[...standard,...excursionCols]),true);
+    modal(title+" · "+rows.length+" 笔",()=>info+holdLine(rows,"",false)+orderTable(rows,[...standard,...excursionCols]),{className:"wide"});
     if(syncing&&rows.some(x=>x.exc.missingAt!=null))refreshMarketPanel=()=>list(title,rows,info);
 }
 function hitOrders(t,rows,result="全部",direction="全部方向"){
@@ -512,7 +441,7 @@ function hitOrders(t,rows,result="全部",direction="全部方向"){
         grid("row",field("平仓结果",sel("hitResult",["全部","盈利","未盈利"],result)),
             field("交易方向",sel("hitDirection",["全部方向","做多","做空"],direction)),
             '<small>显示 '+shown.length+' / '+rows.length+' 笔 · 未盈利含保本和亏损</small>'),
-        holdLine(shown,"",false),orderTable(shown,[...standard,...excursionCols])),true);
+        holdLine(shown,"",false),orderTable(shown,[...standard,...excursionCols])),{className:"wide"});
     $("#hitResult").onchange=$("#hitDirection").onchange=()=>hitOrders(t,rows,val("hitResult"),val("hitDirection"));
 }
 let contractGroup="全部";
@@ -522,8 +451,10 @@ function configureWatchlist(){
     modal("设置 TradingView 自选表",()=>grid("stack",
         field("公开自选表分享链接",inp("watchlistUrl",db.watchlistUrl,"url",'autocomplete="off"')),
         '<p>将核对自选表编号、公开状态及 OKX USDT 永续合约。校验通过后立即保存并同步分区。原表中未使用的合约会被移除，保留 BTC、默认标的、已有订单和手动添加的合约。</p>',
-        '<div id="watchlistError" role="alert" class="notice"></div>',
-        row(btn("取消",()=>panel.close(),"flat"),btn("校验并同步",()=>syncWatchlist(val("watchlistUrl")),"primary","sync"))));
+        '<div id="watchlistError" role="alert" class="notice"></div>'),{
+        className:"small-dialog",
+        footer:()=>cancelDialog()+btn("校验并同步",()=>syncWatchlist(val("watchlistUrl")),"primary","sync")
+    });
 }
 async function syncWatchlist(url){
     if(syncingWatchlist)return;
@@ -562,11 +493,11 @@ function contractPage(){
     const items=Object.entries(db.contracts),groupsInList=contractGroups();
     if(!groupsInList.includes(contractGroup))contractGroup="全部";
     const link=(url,label)=>'<a class="contract-link" target="_blank" rel="noopener noreferrer" href="'+url+'">'+label+' ↗</a>';
-    $("header").innerHTML=row("<h1>合约管理</h1>",pill("OKX 永续 · "+items.length))+
-        grid("row",db.watchlistUrl?link(esc(db.watchlistUrl),"打开自选表"):"",
+    pageHeading(nav.contracts,"OKX 永续 · "+items.length,
+        [db.watchlistUrl?link(esc(db.watchlistUrl),"打开自选表"):"",
             syncingWatchlist?"":btn("设置链接",configureWatchlist,"flat","settings"),
             syncingWatchlist?'<button disabled>同步中…</button>':db.watchlistUrl?btn("同步 TradingView 自选表",()=>syncWatchlist(),"","sync"):"",
-            btn("添加合约",()=>contractDialog(),"primary","plus"));
+            btn("添加合约",()=>contractDialog(),"primary","plus")].join(""));
     const orders=groups(all,x=>x.instrument);
     const body=items.filter(([,group])=>contractGroup==="全部"||group===contractGroup).map(([code,group])=>{
         const inst=code+"-USDT-SWAP",symbol=code+"USDT.P",n=orders.get(inst)?.length||0;
@@ -590,8 +521,10 @@ function contractDialog(code="",group=contractGroups()[0],removable=false){
     modal(code?"管理合约":"添加合约",()=>grid("stack",
         field("标的简称或 OKX 永续代码",inp("contractCode",code,"text",code?"readonly":'placeholder="例如 ETH 或 ETHUSDT.P"')),
         field("分组",sel("contractGroup",contractGroups(),group)),
-        row(removable?btn("移除合约",()=>save(true),"flat notice"):"<small>BTC、默认标的和已有订单的合约保留在列表中</small>",
-            btn("保存合约",()=>save(false),"primary"))));
+        removable?"":"<small>BTC、默认标的和已有订单的合约保留在列表中</small>"),{
+        className:"small-dialog",
+        footer:()=>(removable?btn("移除合约",()=>save(true),"flat notice"):"")+cancelDialog()+btn("保存合约",()=>save(false),"primary")
+    });
 }
 function marketPage(){
     const missing=valid.filter(x=>!x.exc.match),waited=matched.filter(x=>x.exc.wait>0),near=matched.filter(x=>x.exc.best-x.grossR<1e-8);
@@ -670,7 +603,7 @@ async function syncMarket(requested){
         for(const x of all)updateExcursion(x);
         for(const [inst,day] of targets)retryAfter.set(inst+":"+day,Date.now()+MIN);
         if(checkAfterSync){checkAfterSync=false;autoSyncMarket(all);}
-        if(["market","home","compare","behavior","contracts","calendar","orders"].includes(view))draw();
+        if(["market","home","compare","behavior","contracts","calendar","orders","new"].includes(view))draw();
         if(panel.open)refreshMarketPanel?.();
         if(!requested&&(view!=="market"||panel.open))toast(syncStatus);
     }
@@ -742,7 +675,7 @@ function detailMarket(x){
         const min=floorMin(x.start),end=floorMin(x.end);
         const windowBars=source.bars.filter(b=>b[0]>=min-401*60*MIN&&b[0]<=end+60*MIN);
         const max=windowBars.at(-1)[0];
-        replay={x,min,max,index:source.index,until:db.preferences.replayAt==="挂单"?min:Math.min(end,max),bars:windowBars};
+        replay={x,min,max,index:source.index,until:Math.min(end,max),bars:windowBars};
     }
     function jump(t){
         stopPlay();seek(t);
@@ -823,8 +756,7 @@ function detail(x,rows=valid){
             card("复盘记录",grid("stack",review.fields,btn("保存复盘",save,"primary")))+'</div></div></div>',
             grid("outcome duo account-rail",accounting(),
                 x.screenshots.length?card("原始截图",grid("detail-shots",...x.screenshots.map((src,j)=>'<div class="shot" '+act(()=>photo(x,j))+'><img alt="截图无法读取" src="thumb/'+esc(src)+'"></div>'))):""));
-    },true);
-    panel.classList.add("order-detail");
+    },{className:"wide order-detail"});
     panel.classList.toggle("plan-hidden",!!db.preferences.hidePlan);
     review.bind();bindReplay();
     ResearchUI.orderDecisions(x);
@@ -867,12 +799,16 @@ function bindReplay(){
     $("#speed").onchange=()=>{if(playTimer)startPlay();};
 }
 function photo(x,j){
-    scope="zoom";actions.zoom.clear();
-    const src=x.screenshots[j];
-    zoom.innerHTML=row(grid("row",btn("上一张",()=>photo(x,(j+x.screenshots.length-1)%x.screenshots.length)),(j+1)+" / "+x.screenshots.length,
-        btn("下一张",()=>photo(x,(j+1)%x.screenshots.length)),btn("原始尺寸",()=>resize(1)),btn("适应窗口",()=>photo(x,j))),
-        btn("",()=>zoom.close(),"flat","close"))+'<div id="photo"><img draggable="false" alt="截图不存在" src="image/'+esc(src)+'"></div>';
-    scope="page";if(!zoom.open)zoom.showModal();
+    const src=x.screenshots[j],count=x.screenshots.length;
+    renderDialog(zoom,"交易截图",()=>'<div id="photo"><img draggable="false" alt="截图不存在" src="image/'+esc(src)+'"></div>',{
+        className:"photo-viewer",
+        toolbar:()=>grid("row",btn("上一张",()=>photo(x,(j+count-1)%count)),(j+1)+" / "+count,
+            btn("下一张",()=>photo(x,(j+1)%count)),btn("原始尺寸",()=>resize(1)),btn("适应窗口",()=>photo(x,j)))
+    });
+    zoom.onclose=()=>{
+        if(zoom.open)return;
+        actions.zoom.clear();zoom.replaceChildren();zoom.onclose=null;
+    };
     const box=$("#photo"),img=box.firstChild;
     function resize(z){img.style.cssText="max-width:none;max-height:none;width:"+img.naturalWidth*Math.min(6,Math.max(.1,z))+"px";}
     box.onwheel=e=>{e.preventDefault();resize(img.clientWidth/img.naturalWidth*(e.deltaY<0?1.18:.85));};
@@ -996,7 +932,7 @@ function risk(){
     const info='<span class="info" role="img" aria-label="'+esc(explain)+'" data-point="'+esc(explain)+'">i</span>';
     const breakdown=(title,rows)=>modal(title+" · "+rows.length+" 笔",()=>orderTable(rows,[
         ...standard.slice(0,3),["毛收益 (USDT)",x=>num(x.gross)],["手续费 (USDT)",x=>adverse(x.fees,4)],["滑点 (USDT)",x=>adverse(x.slippage,4)],
-        ["总成本 (USDT)",x=>adverse(cost(x),4)],["净收益 (USDT)",x=>num(x.net)],standard[4]]),true);
+        ["总成本 (USDT)",x=>adverse(cost(x),4)],["净收益 (USDT)",x=>num(x.net)],standard[4]]),{className:"wide"});
     const episodes=s.episodes.map(d=>{
         const range=rangeSummary(index,d.start,d.low),note=rangeNotes(range);
         return tr([(d.start?stamp(a[d.start-1].endText):"起始")+"<br>"+balanceAmount(range.before),
@@ -1416,15 +1352,16 @@ function columnDialog(shown){
             toast(keys.length?"已保存显示列":"已恢复全部列");
         }finally{buttons.forEach(b=>b.disabled=false);}
     }
-    modal("订单列",()=>grid("form",...Object.entries(columns).filter(([k])=>k!=="serial").map(([k,label])=>
-        '<label><span>'+inp("col-"+k,"","checkbox",shown.includes(k)?"checked":"")+" "+label+'</span></label>'),
-        '<small class="full">应用后自动记住当前订单库的显示列。</small>',
-        btn("恢复默认顺序",async()=>{if(await saveColumnOrder([]))toast("已恢复默认顺序");},"flat"),
-        btn("恢复全部列",()=>save([])),btn("应用",()=>{
+    modal("订单列",()=>grid("column-options",...allKeys.map(k=>
+        '<label class="dialog-check">'+inp("col-"+k,"","checkbox",shown.includes(k)?"checked":"")+columns[k]+'</label>'),
+        '<small class="full">应用后自动记住当前订单库的显示列。</small>'),{
+        footer:()=>btn("恢复默认顺序",async()=>{if(await saveColumnOrder([]))toast("已恢复默认顺序");},"flat")+
+        btn("恢复全部列",()=>save([]))+btn("应用",()=>{
             const keys=allKeys.filter(k=>$("#col-"+k).checked);
             if(!keys.length)return toast("请至少保留一列");
             return save(keys);
-        },"primary")));
+        },"primary")
+    });
 }
 function pager(count,size){
     const pages=Math.max(1,Math.ceil(count/size));
@@ -1580,23 +1517,13 @@ function exportCsv(a){
     })].map(line=>line.map(quote).join(",")).join("\r\n");
     const link=document.createElement("a");link.href=URL.createObjectURL(new Blob(["\uFEFF"+text],{type:"text/csv"}));link.download="TradingLab-review.csv";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
-function settings(){
-    const s=db.settings, labels={maker_fee:"Maker 手续费",taker_fee:"Taker 手续费",maker_slippage:"Maker 滑点",taker_slippage:"Taker 滑点"};
-    modal("偏好设置",()=>grid("form",grid("full",row("<strong>模拟钱包 · 期初 "+units(db.wallet.initial)+(db.wallet.locked?"（已锁定）":"")+"</strong>",btn("风险阶梯",ladderDialog,"","wallet"))),...Object.keys(labels).map(k=>field(labels[k]+"（小数，0.001 即 0.1%）",inp(k,s.rates[k]))),
-        field("默认标的",sel("default_symbol",uniq([...Object.keys(db.contracts).map(code=>code+"USDT.P"),s.default_symbol]),s.default_symbol)),field("时区",inp("time_zone",s.time_zone)),field("计价单位",inp("currency",s.currency)),
-        field("订单回放起点",sel("openAt",["离场","挂单"],db.preferences.replayAt||"离场")),
-        '<p>修改默认标的后，下一笔先用新默认值，之后沿用上一笔标的。新费率仅用于新订单及新冻结的规则，时区影响按日统计。</p>',
-        btn("保存设置",async()=>{
-            await api("settings",{rates:Object.fromEntries(Object.keys(labels).map(k=>[k,val(k)])),default_symbol:val("default_symbol"),time_zone:val("time_zone"),currency:val("currency")});
-            await api("preferences",{replayAt:val("openAt")});
-            panel.close();await load();toast("已保存设置");
-        },"primary")));
-}
 function removeOrder(x){
-    modal("删除订单",()=>grid("stack","确认删除 "+esc(x.symbol)+" · "+x.id.slice(0,8)+"？原截图会保留，CSV 将先备份。",
-        row(btn("取消",()=>detail(x,[x])),btn("确认删除订单",async()=>{
+    modal("删除订单",()=>grid("stack","确认删除 "+esc(x.symbol)+" · "+esc(x.id.slice(0,8))+"？","<p>原截图会保留，CSV 将先备份。</p>"),{
+        className:"small-dialog",
+        footer:()=>btn("取消",()=>detail(x,[x]),"flat")+btn("确认删除订单",async()=>{
             await api("delete",{id:x.id,revision:x.updated_at});panel.close();await load();toast("订单已删除");
-        },"notice"))));
+        },"notice")
+    });
 }
 function edit(x,symbol){
     const last=all.at(-1),preferred=last?.id===db.settings.default_after?null:last?.symbol;
@@ -1605,7 +1532,7 @@ function edit(x,symbol){
     const review=reviewEditor(d);
     const symbols=uniq([db.settings.default_symbol,...Object.keys(db.contracts).map(code=>code+"USDT.P"),...db.settings.used_symbols,...all.map(t=>t.symbol)]);
     modal(x?"编辑订单":"新增订单",()=>grid("stack",
-        row('<span>'+inp("pending","","checkbox",d.entry_status?"checked":"")+' 挂单未成交</span>','<small>可留空 · 按 '+esc(db.settings.time_zone)+' 录入</small>'),
+        row('<label class="dialog-check">'+inp("pending","","checkbox",d.entry_status?"checked":"")+'挂单未成交</label>','<small>可留空 · 按 '+esc(db.settings.time_zone)+' 录入</small>'),
         grid("trio",field("交易标的",suggest("symbol",symbols,d.symbol,"交易标的")),
             field("方向",sel("direction",["做多","做空"],d.direction,"留空")),field("入场方式",sel("entry_method",["回调挂单","趋势追单"],d.entry_method,"留空"))),
         grid("form",dateField("entry_time","挂单时间",x?.openText,true),dateField("exit_time","平仓或撤单时间",x?.endText,true)),
@@ -1613,10 +1540,11 @@ function edit(x,symbol){
             ...[5,15,30,60].map(m=>btn("+"+m+" 分",()=>endAfter(m),"chip")))),
         grid("trio",...Object.entries(fields).map(([k,v])=>field(v,k==="risk"?inp(k,x?d.risk:db.wallet.risk,"text","readonly"):inp(k,d[k])))),
         '<div id="imageReadout" role="status" hidden></div>',
-        review.fields,
-        field("上传或 Ctrl+V 粘贴 · 单张可识别未选中的仓位，识别时间需选中 · 每张 ≤ 10 MB",inp("images","","file",'accept="image/*" multiple')),
-        '<div class="row" id="attachments"></div>',
-        row(btn("取消",()=>panel.close()),btn("保存订单",async ev=>{
+        LabDialogs.section("复盘记录",review.fields),
+        LabDialogs.section("交易截图",field("上传或 Ctrl+V 粘贴 · 单张可识别未选中的仓位，识别时间需选中",inp("images","","file",'accept="image/*" multiple'))+
+            '<div class="row" id="attachments"></div>',"每张 ≤ 10 MB")),{
+        className:"order-dialog",
+        footer:()=>cancelDialog()+btn("保存订单",async ev=>{
             if(photos.some(p=>!p.data))return toast("截图读取中");
             const b=ev.target.closest("button");b.disabled=true;
             try{
@@ -1630,7 +1558,8 @@ function edit(x,symbol){
                 const saved=await api("save",{inputs,walletRevision:db.wallet.revision,id:x?.id,revision:x?.updated_at,images:photos.map(p=>p.data.split(",")[1]),removed:[...removed]});
                 await load();detail(all.find(t=>t.id===saved.id),all);toast("订单已保存");
             }finally{b.disabled=false;}
-        },"primary"))));
+        },"primary")
+    });
     const readout=$("#imageReadout"),pending=$("#pending"),exit=$("#exit_price");
     let defaultSymbol=!x&&!symbol,source,offer;
     const markSymbol=()=>{defaultSymbol=false;};
@@ -1668,7 +1597,8 @@ function edit(x,symbol){
         if(values.symbol)defaultSymbol=false;
         if(conflicts.length)warnings.unshift("已保留原值，请核对"+conflicts.join("、"));
         status([filled.length?"已补入"+filled.join("、"):"",...warnings].filter(Boolean).join("。")||"与已有字段一致");
-        if(readout.getBoundingClientRect().bottom<panel.getBoundingClientRect().top)readout.scrollIntoView({block:"center"});
+        const visible=panel.querySelector(".dialog-body").getBoundingClientRect(),bounds=readout.getBoundingClientRect();
+        if(bounds.bottom<visible.top||bounds.top>visible.bottom)readout.scrollIntoView({block:"center"});
         if(!exitCandidate||conflicts.length)return;
         const planKeys=["symbol","direction","entry_price","stop_loss","take_profit"];
         if(values.exit_time)planKeys.push("exit_time");
@@ -1773,5 +1703,12 @@ function excursionReport(){
         grid("duo",card("等候时长 · 累计净 R",rank(matched,"等待触价分钟")),card("估算持仓 · 累计净 R",rank(matched,"估算持仓分钟")));
 }
 
-load().then(()=>$("#splash")?.dispatchEvent(new Event("workbench-ready")))
-    .catch(err=>{page.textContent="本地读取失败 · "+err.message;console.error(err);});
+let desktopTabs;
+async function startDesktop(){
+    const bridge=window.tradingLab;
+    desktopTabs=createDesktop(bridge,await bridge?.readSession());
+    await load();
+    desktopTabs.ready();
+    $("#splash")?.dispatchEvent(new Event("workbench-ready"));
+}
+startDesktop().catch(err=>{page.textContent="本地读取失败 · "+err.message;console.error(err);});

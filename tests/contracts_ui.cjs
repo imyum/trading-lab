@@ -1,6 +1,6 @@
-const {chromium}=require("playwright");
+const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
-const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
+const {enterWorkbench,reloadWorkbench,openTool}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -8,7 +8,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         p.setDefaultTimeout(5000);
         const errors=[];
         p.on("pageerror",e=>errors.push(e.message));
-        const el=s=>p.locator(s),nav=name=>el('aside [title="'+name+'"]').click();
+        const el=s=>p.locator(s),nav=name=>openTool(p,name);
         const click=name=>p.getByRole("button",{name,exact:true}).click();
         async function choose(id,name){
             await el("#"+id+" .tl-select").click();
@@ -68,13 +68,16 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await click("新增订单");
         assert.equal(await el("#symbol").evaluate(e=>e.value),"ETHUSDT.P");
         await p.keyboard.press("Escape");
-        await click("偏好设置");
+        await el("#more-menu").click();
+        await el("#preferences").click();
+        await el("#panel").getByText("交易与回放",{exact:true}).first().click();
         assert.equal(await el("#chartPalette").count(),0);
         assert.equal(JSON.parse(await el("#default_symbol").getAttribute("data-items")).length,6);
         await choose("default_symbol","SOLUSDT.P");
         await click("保存设置");
         await el("#panel").waitFor({state:"hidden"});
         await reloadWorkbench(p);
+        await nav("订单管理");
         await click("新增订单");
         assert.equal(await el("#symbol").evaluate(e=>e.value),"SOLUSDT.P");
         await p.keyboard.press("Escape");

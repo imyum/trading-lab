@@ -1,0 +1,32 @@
+appId: com.imyum.tradinglab
+productName: Trading Lab
+asar: true
+electronDist: node_modules/electron/dist
+directories:
+  output: release/${version}
+  buildResources: studio
+files:
+  - desktop/*.cjs
+  - studio/trading-lab.ico
+  - package.json
+extraResources:
+  - LICENSE
+  - THIRD_PARTY.md
+  - from: build/service
+    to: service
+win:
+  icon: studio/trading-lab.ico
+  executableName: TradingLab
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Trading Lab
+  artifactName: TradingLab-Setup-${version}-${arch}.${ext}
+publish:
+  provider: github
+  owner: imyum
+  repo: trading-lab
+  releaseType: release

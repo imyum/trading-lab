@@ -8,24 +8,29 @@ const DiaryUI=(()=>{
     let session=null;
 
     function mount(){
-        $("header").innerHTML=`<div><h1>心得日记</h1><small id="diary-summary"></small></div>
-            <div class="row"><span id="diary-state" role="status"></span>
+        pageHeading(nav.diary,"正在读取日记…",`<span id="diary-state" role="status"></span>
             <button id="diary-save" title="Ctrl + S">保存</button>
-            <button id="diary-new" class="primary">${icon("plus")}写日记</button></div>`;
+            <button id="diary-new" class="primary">${icon("plus")}写日记</button>`);
+        const summary=$(".page-heading small");
         page.innerHTML=`<div id="diary">
-            <div class="diary-shelf">
-                <input type="search" id="diary-search" placeholder="搜索标题或正文" aria-label="搜索日记">
+            <section class="diary-shelf" aria-label="日记列表">
+                <label class="diary-search">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                        <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
+                    </svg>
+                    <input type="search" id="diary-search" placeholder="搜索标题或正文" aria-label="搜索日记">
+                </label>
                 <div id="diary-list"></div>
-            </div>
-            <div class="diary-paper">
+            </section>
+            <section class="diary-paper" aria-label="编辑日记">
                 <input id="diary-title" placeholder="标题" aria-label="标题" autocomplete="off">
-                <div class="diary-meta"><span>初次编辑　<time id="diary-created"></time></span>
-                    <span>最后编辑　<time id="diary-updated"></time></span></div>
+                <div class="diary-meta"><span>创建于 <time id="diary-created"></time></span>
+                    <span>最后编辑于 <time id="diary-updated"></time></span></div>
                 <div id="diary-body"></div>
                 <div class="diary-bottom"><small id="diary-count"></small>
                     <small class="diary-hint">可粘贴截图或拖入图片</small>
                     <button id="diary-trash" class="flat">移到回收站</button></div>
-            </div>
+            </section>
             <input id="diary-file" type="file" hidden multiple accept="${types.join(",")}">
         </div>`;
         const root=$("#diary"),title=$("#diary-title"),search=$("#diary-search"),list=$("#diary-list");
@@ -44,6 +49,7 @@ const DiaryUI=(()=>{
             }
         });
         editor.root.setAttribute("aria-label","正文");
+        root.querySelector(".ql-toolbar").setAttribute("aria-label","正文格式");
         for(const button of root.querySelectorAll(".ql-toolbar button")){
             const name=labels[button.value]||labels[button.className.slice(3)];
             button.title=name;
@@ -68,7 +74,7 @@ const DiaryUI=(()=>{
         function showList(){
             const query=search.value.trim().toLowerCase();
             const found=items.filter(x=>!query||(x.title+"\n"+x.text).toLowerCase().includes(query));
-            $("#diary-summary").textContent=items.length+" 篇　·　按最后编辑排序　·　"+db.settings.time_zone;
+            summary.textContent=items.length+" 篇　·　按最后编辑排序　·　"+db.settings.time_zone;
             list.innerHTML=found.map(x=>`<button data-id="${esc(x.id)}" aria-current="${current.id===x.id}">
                 <strong>${esc(x.title.trim()||"无标题")}</strong>
                 <span>${esc(x.text.trim().replace(/\s+/g," ").slice(0,100)||"暂无正文")}</span>
@@ -175,8 +181,10 @@ const DiaryUI=(()=>{
         };
         search.oninput=showList;
         $("#diary-new").onclick=()=>switchTo();
-        trash.onclick=()=>modal("移到回收站",()=>`<p>将《${esc(title.value||"无标题")}》移出日记列表？文件将保留在本地 diary/trash 目录。</p>`+
-            grid("row",btn("取消",()=>panel.close()),btn("移到回收站",()=>{panel.close();switchTo(null,true);},"notice")));
+        trash.onclick=()=>modal("移到回收站",()=>`<p>将《${esc(title.value||"无标题")}》移出日记列表？文件将保留在本地 diary/trash 目录。</p>`,{
+            className:"small-dialog",
+            footer:()=>cancelDialog()+btn("移到回收站",()=>{panel.close();switchTo(null,true);},"primary")
+        });
         function readFile(f){
             return new Promise((resolve,reject)=>{
                 const reader=new FileReader();

@@ -43,8 +43,10 @@ function transferDialog(kind){
         row("<h3>当前余额　"+units(db.wallet.balance)+"</h3>",pill("仅本地模拟","emphasis")),
         line("回测归属",last?walletTime(last)+" 平仓后":"期初 · 首笔平仓前"),
         field("金额 (USDT)",inp("amount","","text",'inputmode="decimal" placeholder="输入正金额"')),
-        field("备注（可选）",inp("cashNote","","text",'maxlength="300"')),
-        row(btn("取消",()=>panel.close()),btn("预览变动",ev=>previewChange(ev,{kind,amount:val("amount"),note:val("cashNote")}),"primary"))));
+        field("备注（可选）",inp("cashNote","","text",'maxlength="300"'))),{
+        className:"small-dialog",
+        footer:()=>cancelDialog()+btn("预览变动",ev=>previewChange(ev,{kind,amount:val("amount"),note:val("cashNote")}),"primary")
+    });
     $("#amount").focus();
 }
 
@@ -60,11 +62,12 @@ function ladderDialog(){
         grid("duo",field("初始余额 (USDT)",inp("initial",w.initial,"text",w.locked?"readonly":"")),
             '<p>'+(w.locked?"已有记录，初始余额已永久锁定。":"保存第一笔订单或资金流水后，初始余额永久锁定。")+
             '新阶梯仅用于之后新建的订单，已挂订单保留原风险。</p>'),
-        '<div class="ladder">'+table(["档位","入档净值","单笔风险","升档线","降档线","升档需赚"],rows)+'</div>',
-        row('<small>升档线随下一档入档净值变化。风险范围 5–200 U。</small>',
-            grid("row",btn("取消",()=>panel.close()),btn("预览设置",ev=>previewChange(ev,{
+        '<div class="ladder">'+table(["档位","入档净值","单笔风险","升档线","降档线","升档需赚"],rows)+'</div>'),{
+        footer:()=>'<small>升档线随下一档入档净值变化。风险范围 5–200 U。</small>'+
+            cancelDialog()+btn("预览设置",ev=>previewChange(ev,{
                 kind:"rules",initial:val("initial"),rows:w.rows.map((_,i)=>[0,1,2].map(j=>!i&&j===2?null:val("step-"+i+"-"+j)))
-            }),"primary")))));
+            }),"primary")
+    });
     function update(){
         for(let i=0;i<w.rows.length-1;i++){
             const up=val("step-"+(i+1)+"-0");
@@ -85,27 +88,35 @@ async function previewChange(ev,body){
     try{
         const after=await api("wallet-preview",body);
         if(!button.isConnected||!panel.open)return;
-        const form=panel.querySelector(".stack");
-        form.hidden=true;
-        const was=scope;scope="panel";
         const label=cashTypes[body.kind]||"保存设置";
-        panel.insertAdjacentHTML("beforeend",grid("stack confirm-wallet",
-            '<h3>'+label+(body.amount?"　"+esc(body.amount)+" U":"")+'</h3>',
+        let saving=false;
+        renderDialog(zoom,label+(body.amount?"　"+body.amount+" U":""),()=>grid("stack confirm-wallet",
             line("余额",units(w.balance)+" → "+units(after.balance)),
             line("档位",tierName(w.tier)+" → "+tierName(after.tier)),
             line("下一笔风险",units(w.risk)+" → "+units(after.risk)),
-            body.kind==="rules"?line("规则版本","V"+w.version+" → V"+after.version):'<p>'+esc(body.note)+'</p>',
-            row(btn("返回修改",()=>{$(".confirm-wallet").remove();form.hidden=false;}),
-                btn("确认"+label,async e=>{
-                    const controls=panel.querySelectorAll("button");
-                    controls.forEach(b=>b.disabled=true);
-                    try{
-                        await api("wallet",body);
-                        cashFilter="全部流水";await load();
-                        if(e.target.isConnected)panel.close();
-                        toast("已"+label);
-                    }finally{controls.forEach(b=>b.disabled=false);}
-                },"primary"))));
-        scope=was;
+            body.kind==="rules"?line("规则版本","V"+w.version+" → V"+after.version):'<p>'+esc(body.note)+'</p>'),{
+            className:"small-dialog",
+            canClose:()=>!saving,
+            footer:()=>btn("返回修改",()=>zoom.close(),"flat")+btn("确认"+label,async()=>{
+                if(saving)return;
+                saving=true;
+                const controls=zoom.querySelectorAll("button");
+                controls.forEach(b=>b.disabled=true);
+                try{
+                    await api("wallet",body);
+                    cashFilter="全部流水";
+                    // Keep both layers locked until the refreshed balance is visible.
+                    // Once committed, never offer a second confirmation on a failed refresh.
+                    try{await load();}
+                    finally{zoom.close();panel.close();}
+                    toast("已"+label);
+                }finally{saving=false;controls.forEach(b=>b.disabled=false);}
+            },"primary")
+        });
+        zoom.onclose=()=>{
+            if(zoom.open)return;
+            actions.zoom.clear();zoom.replaceChildren();zoom.onclose=zoom.oncancel=null;
+            if(panel.open)button.focus();
+        };
     }finally{button.disabled=false;}
 }

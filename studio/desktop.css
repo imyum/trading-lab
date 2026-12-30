@@ -1,0 +1,247 @@
+/* Window chrome. Electron reserves the right edge for Windows caption buttons. */
+.desktop {
+    --chrome: #202124;
+    --desk: #121315;
+    --desk-text: #f4f5f7;
+    --desk-sub: #a1a3ab;
+    --desk-edge: #323438;
+    --chip: #27292c;
+    --chip-hover: #34363a;
+    --tile: #242529;
+    --tile-light: #37383c;
+    --tile-dark: #1c1d20;
+    --tile-border: #424346;
+    --tile-shadow: #0007;
+    --tab-height: 40px;
+    --controls: 0px;
+    --tab-hover: #35363a;
+    scroll-padding-top:calc(var(--tab-height) + 10px);
+}
+.native-window {
+    --controls: max(0px,calc(100vw - env(titlebar-area-width,calc(100vw - 140px))));
+}
+.desktop.light {
+    --chrome: #ececee;
+    --tab-hover: #dedee0;
+    --desk: #fff;
+    --desk-text: #111216;
+    --desk-sub: #666971;
+    --desk-edge: #e4e5e8;
+    --chip: #f2f3f5;
+    --chip-hover: #e7e8eb;
+    --tile: #fafafa;
+    --tile-light: #fff;
+    --tile-dark: #f0f0f1;
+    --tile-border: #0000000a;
+    --tile-shadow: #10132020;
+}
+.desktop [hidden] {display:none!important}
+.desktop body {padding-top:var(--tab-height);scrollbar-width:thin}
+.desktop .period-layout>.card:last-child {top:calc(var(--tab-height) + 12px)}
+.desktop .calendar-weekdays {top:var(--tab-height)}
+.desktop #splash .splash-controls {top:max(52px,4.5vh)}
+.desktop #splash::before {content:"";position:absolute;inset:0 0 auto;height:40px;z-index:1;app-region:drag}
+#titlebar, #launchpad, #options, #tool-drawer {user-select:none;color:var(--desk-text)}
+#titlebar {
+    position:fixed;z-index:20;inset:0 0 auto;height:var(--tab-height);padding-right:var(--controls);
+    display:flex;align-items:center;gap:4px;background:var(--chrome);app-region:drag;
+}
+#titlebar button, #options button, #tool-drawer button, #launchpad button {
+    color:inherit;background:none;border:0;box-shadow:none;padding:0;
+}
+#titlebar button {app-region:no-drag;flex:none;width:32px;height:30px;border-radius:7px}
+#titlebar button:where(:not([role=tab])):enabled:hover {background-color:color-mix(in srgb,currentColor 9%,transparent)}
+#titlebar #brand-home {margin-inline:6px 3px;width:34px}
+#brand-home img {border-radius:4px;outline:1px solid #8883}
+#tabs {
+    display:flex;align-self:stretch;gap:2px;min-width:0;overflow-x:auto;
+    scrollbar-width:none;overscroll-behavior:contain;app-region:no-drag;
+}
+.desk-tab {
+    position:relative;flex:1 1 214px;min-width:116px;width:clamp(170px,15vw,242px);
+    margin-top:4px;border-radius:9px 9px 0 0;color:var(--desk-sub);
+    transition:background-color .12s,color .12s;
+}
+.desk-tab[data-selected=true] {color:var(--desk-text);background:var(--bg)}
+.landing .desk-tab[data-selected=true] {background:var(--desk)}
+#tabs .desk-tab:hover {background:var(--tab-hover);color:var(--desk-text)}
+/* Only the container paints hover. The full tab stays clickable behind the close button. */
+#tabs button[role=tab] {
+    display:flex;height:100%;width:100%;border-radius:inherit;background:transparent;
+    justify-content:flex-start;padding:0 38px 1px 14px;font-size:13px;
+}
+#tabs [role=tab]:focus-visible {outline-offset:-3px}
+#tabs [role=tab] span {overflow:hidden;text-overflow:ellipsis}
+#tabs [aria-selected=true] {font-weight:600}
+#tabs [role=tab] i {flex:none}
+#tabs .icon {width:16px;height:16px}
+#tabs .close-tab {
+    position:absolute;right:7px;top:50%;transform:translateY(-50%);
+    width:22px;height:22px;color:var(--desk-sub);border-radius:6px;
+}
+#tabs .close-tab .icon {width:14px;height:14px}
+@media (prefers-reduced-motion:reduce) {.desk-tab {transition:none}}
+
+#titlebar .drag-space {flex:1;min-width:32px;height:100%}
+#titlebar #more-menu {width:40px;margin-right:6px}
+#titlebar #restart {padding:0 12px;width:auto;color:var(--desk);background:var(--desk-text)}
+#options {
+    inset:auto;position:fixed;top:42px;right:calc(var(--controls) + 4px);
+    margin:0;width:196px;padding:6px;border-radius:12px;background:var(--desk);
+    border:1px solid var(--desk-edge);box-shadow:0 6px 28px #0002;
+}
+#options button {display:flex;width:100%;padding:10px 12px;gap:12px;justify-content:flex-start}
+#options button:hover {background:var(--chip)}
+#options small {margin-left:auto}
+
+/* New tab */
+.landing body {background:var(--desk)}
+.landing main {display:none}
+#launchpad {
+    --gutter:clamp(26px,4.55vw,108px);
+    --gap:clamp(12px,1.02vw,22px);
+    --tile-size:clamp(60px,min(5.25vw,8.45vh),108px);
+    --item-h:clamp(150px,min(14.3vw,23vh),256px);
+    min-height:calc(100dvh - var(--tab-height));
+}
+.desk-content {max-width:2160px;margin:0 auto;padding-inline:var(--gutter)}
+.section-top {display:flex;gap:12px;align-items:center;margin-bottom:clamp(16px,2.1vh,26px)}
+.section-top .spacer {flex:1}
+#launchpad h1, #launchpad h2 {font-weight:650;letter-spacing:-.025em}
+#launchpad h1 {font-size:clamp(23px,1.68vw,29px)}
+#launchpad h2 {font-size:clamp(20px,1.42vw,25px)}
+.launch-overview {
+    padding-block:clamp(23px,3.65vh,52px) clamp(28px,4.25vh,58px);
+    position:relative;box-shadow:0 13px 23px -16px #0009;border-bottom:1px solid #8881;
+}
+.light .launch-overview {box-shadow:0 16px 30px -16px #2538621c}
+
+#launchpad #mask-amounts {border-radius:50%;width:30px;height:30px;color:var(--desk-sub);margin-left:-6px}
+#launchpad #layout-settings {width:38px;height:38px;border-radius:6px}
+#layout-settings .icon {width:20px;height:20px}
+#launchpad #layout-settings:hover,#launchpad #mask-amounts:hover {background:var(--chip)}
+#summary, #tools {display:grid;grid-template-columns:repeat(var(--columns,5),minmax(0,1fr));gap:var(--gap)}
+#summary .stat, #tools .tool {
+    position:relative;display:flex;flex-direction:column;min-width:0;overflow:hidden;
+    border:1px solid var(--desk-edge);border-radius:13px;color:var(--desk-text);
+    background:var(--desk);transition:border-color .16s,box-shadow .16s;
+}
+#summary .stat {
+    align-items:flex-start;justify-content:center;gap:4px;padding:clamp(12px,1.16vw,24px) clamp(14px,1.32vw,26px);
+    text-align:left;font-weight:400;container-type:inline-size;
+}
+#summary .stat:hover, #tools .tool:hover {
+    background:var(--desk);border-color:color-mix(in srgb,var(--desk-sub) 55%,var(--desk-edge));
+    box-shadow:0 3px 13px #1018200d;
+}
+.stat>span:first-child {font-weight:550;font-size:clamp(13px,.95vw,16px)}
+.stat>b {font:600 clamp(20px,1.68vw,32px)/1.35 "Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif;letter-spacing:-.025em}
+.stat>b em {font:500 clamp(11px,.82vw,15px)/1.2 "Segoe UI";color:var(--desk-sub);letter-spacing:0}
+.stat small {max-width:100%;font-size:clamp(11px,.85vw,14px);color:var(--desk-sub);white-space:normal;overflow-wrap:anywhere}
+.stat .masked-detail {display:flex;align-items:center;gap:5px;min-height:1lh}
+.stat .masked-detail svg {width:1.3em;height:1.3em}
+.stat .spark {width:31%;height:25%;position:absolute;top:22%;right:7%;overflow:visible}
+.stat .ratio-ring {
+    width:clamp(26px,2.5vw,46px);aspect-ratio:1;position:absolute;top:25%;right:9%;border-radius:50%;
+    background:conic-gradient(var(--rise) var(--pct),var(--desk-edge) 0);
+    mask:radial-gradient(closest-side,transparent 70%,#000 73%);
+}
+@container (max-width:190px) {
+    .stat .spark {top:13%;height:17%}
+    .stat>b {font-size:clamp(17px,13cqw,22px)}
+    .stat small {font-size:clamp(10px,7.5cqw,12px)}
+}
+.directory {padding-top:clamp(25px,4vh,52px);padding-bottom:32px}
+.directory .section-top {gap:clamp(16px,1.7vw,36px)}
+#launchpad #show-tools {font:inherit;letter-spacing:inherit;display:flex;gap:4px}
+#show-tools svg {width:.87em;height:.87em;transition:transform .16s}
+#show-tools:hover svg {transform:translateX(3px)}
+#launchpad :is(#empty-tools,#empty-summary) {
+    border:1px dashed var(--desk-edge);border-radius:13px;min-height:84px;color:var(--desk-sub);
+}
+#launchpad :is(#empty-tools,#empty-summary):hover {background:var(--chip);color:var(--desk-text)}
+#launchpad #empty-tools {padding-inline:26px}
+.tool-lookup {
+    display:flex;align-items:center;gap:9px;background:var(--chip);border-radius:40px;
+    height:38px;width:clamp(210px,19vw,370px);padding:0 12px 0 15px;color:var(--desk-sub);
+}
+.tool-lookup:focus-within {box-shadow:inset 0 0 0 1px var(--desk-sub)}
+.tool-lookup svg {flex:none}
+#tool-search {background:transparent;padding:0;outline:0;border:none;font-size:13px;color:var(--desk-text)}
+#tool-search::placeholder {color:var(--desk-sub)}
+.tool-lookup kbd {flex:none;border:1px solid color-mix(in srgb,var(--desk-sub) 24%,transparent);border-radius:5px;padding:1px 5px;font:12px/1.36 "Segoe UI",sans-serif}
+.tool-lookup:has(input:not(:placeholder-shown)) kbd {display:none}
+#tools .tool {
+    height:var(--item-h);border-radius:clamp(14px,1.1vw,22px);justify-content:flex-start;
+    gap:clamp(11px,1.6vh,20px);padding-top:calc(var(--item-h) * .445 - var(--tile-size)/2);isolation:isolate;
+}
+.miniature {
+    pointer-events:none;position:absolute;inset:-1px;z-index:-1;color:var(--desk-sub);
+    opacity:.22;filter:blur(1.15px);mask-image:linear-gradient(180deg,#0008,#000 40%,#000a 73%,transparent);
+}
+.light .miniature {opacity:.185;color:#646e80}
+.miniature svg {height:100%;width:100%;max-width:none}
+.tool-icon {
+    display:grid;place-items:center;width:var(--tile-size);height:var(--tile-size);flex:none;
+    border-radius:25%;border:1px solid var(--tile-border);
+    background:linear-gradient(180deg,var(--tile-light),var(--tile) 46%,var(--tile-dark));
+    box-shadow:0 7px 16px -5px var(--tile-shadow),0 2px 5px -2px var(--tile-shadow),inset 0 1px #ffffff12;
+}
+.tool-icon svg {width:50%;height:50%}
+.tool-icon .solid {fill:currentColor;stroke-width:1.6}
+.tool-icon .paper {fill:var(--tile)}
+.tool-icon .inverse {stroke:var(--tile)}
+.tool-name {font-size:clamp(14px,1.07vw,19px);font-weight:620;line-height:1.35;text-shadow:0 0 8px var(--desk)}
+#no-results {text-align:center;color:var(--desk-sub);padding:56px 0}
+#no-results button {margin-left:10px;text-decoration:underline}
+@media (prefers-reduced-motion:no-preference) {
+    .tool-icon {transition:transform .19s ease-out}
+    .miniature {transition:opacity .22s}
+    .tool:hover .tool-icon {transform:translateY(-3px)}
+    .tool:hover .miniature {opacity:.3}
+    .tool:active .tool-icon {transform:scale(.96)}
+}
+@media (max-width:1150px), (max-height:800px) {
+    #launchpad {--gutter:3.25vw;--gap:12px;--item-h:clamp(134px,min(16vw,23vh),186px);--tile-size:clamp(53px,8.6vh,70px)}
+    #summary .stat {padding:12px 13px}
+    .launch-overview {padding-block:20px 24px}
+    .directory {padding-top:22px}
+    .section-top {margin-bottom:14px}
+    #tools .tool {gap:11px}
+}
+@media (max-height:720px) {
+    .launch-overview {padding-block:15px 16px}
+    .directory {padding-block:16px 12px}
+    #launchpad {--item-h:clamp(124px,22vh,152px)}
+    #tools .tool {gap:8px}
+}
+
+/* Tool catalog. Only the workspace dims, leaving the title bar in place. */
+#tool-drawer {
+    --drawer-pad:clamp(18px,1.35vw,27px);
+    inset:var(--tab-height) 0 0 auto;margin:0;padding:0;
+    width:clamp(305px,23vw,376px);height:calc(100dvh - var(--tab-height));max-height:none;
+    overflow:hidden;border:0;background:var(--desk);box-shadow:-4px 0 26px #0002;
+}
+#tool-drawer[open] {display:flex;flex-direction:column}
+#tool-drawer::backdrop {top:var(--tab-height);background:#0006}
+.light #tool-drawer::backdrop {background:#ffffff82}
+.drawer-top {display:flex;justify-content:space-between;align-items:center;padding:14px var(--drawer-pad) 6px}
+#drawer-title {font-size:19px;outline:0}
+#tool-drawer .drawer-close {width:32px;height:32px;border-radius:8px}
+.drawer-list {
+    overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+    padding:0 calc(var(--drawer-pad) - 10px) 20px;
+}
+.drawer-list h3 {font-size:13px;color:var(--desk-sub);margin:clamp(8px,1.7vh,23px) 10px 4px}
+#tool-drawer .drawer-list button {
+    justify-content:flex-start;gap:13px;padding-inline:10px;width:100%;height:clamp(35px,4.5vh,47px);
+    font-size:14px;border-radius:8px;
+}
+#tool-drawer button:hover {background:var(--chip)}
+.drawer-list .icon {width:19px;height:19px}
+@media (prefers-reduced-motion:no-preference) {
+    #tool-drawer[open] {animation:drawer-enter .18s ease-out}
+    #tool-drawer[open]::backdrop {animation:dialog-appear .18s ease-out}
+    @keyframes drawer-enter {from {transform:translateX(100%)}}
+}

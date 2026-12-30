@@ -1,0 +1,134 @@
+/* A shared shell for the workbench panel and the viewer above it. */
+.lab-dialog {
+    --dialog-pad: clamp(16px, 1.6vw, 24px);
+    --dialog-height: calc(100dvh - var(--tab-height, 0px) - 24px);
+    inset: var(--tab-height, 0px) 0 0;
+    width: min(860px, 95vw);
+    max-height: min(91dvh, var(--dialog-height));
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 20px 80px #0003, 0 3px 16px #0001;
+    app-region: no-drag;
+}
+.lab-dialog[open] {display: flex; flex-direction: column}
+.lab-dialog::backdrop {background: #07090d80; backdrop-filter: blur(2px)}
+.light .lab-dialog::backdrop {background: #12172142}
+.lab-dialog.wide {width: min(1370px, 96vw)}
+.lab-dialog.small-dialog {width: min(510px, 94vw)}
+.lab-dialog.settings-dialog {width: min(660px, 94vw)}
+.lab-dialog.filters-dialog {width: min(770px, 94vw)}
+.lab-dialog.order-dialog {width: min(898px, 95vw)}
+.lab-dialog.order-detail, #zoom.lab-overlay.chart-overlay, .lab-dialog.photo-viewer {
+    --dialog-pad: 16px;
+    max-height: var(--dialog-height);
+}
+.lab-dialog.photo-viewer {width: 97vw; height: var(--dialog-height)}
+.photo-viewer .dialog-body {flex: 1}
+#zoom #photo {height: 100%}
+.dialog-head, .dialog-actions, .dialog-label {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+}
+.dialog-head {
+    padding: 15px calc(var(--dialog-pad) - 5px) 15px var(--dialog-pad);
+    border-bottom: 1px solid var(--border);
+}
+.dialog-head h2 {
+    margin-right: auto;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -.02em;
+    overflow-wrap: anywhere;
+    outline: none;
+}
+.dialog-head .dialog-close {flex: none; width: 32px; height: 32px; border-radius: 8px; padding: 0}
+.dialog-close:hover {color: var(--ink); background: var(--inner)}
+.dialog-body {
+    padding: 18px var(--dialog-pad) 22px;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 14px;
+}
+.lab-dialog.order-detail .dialog-body {padding-block: 12px 16px; background: var(--bg)}
+.lab-dialog.lc-own .dialog-body {overflow: hidden}
+.dialog-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    padding: 13px var(--dialog-pad);
+    border-top: 1px solid var(--border);
+}
+.dialog-actions > button {min-width: 76px; min-height: 36px; border-radius: 9px; padding-inline: 17px}
+.dialog-actions > :is(small, .dialog-check, .flat.notice):first-child {margin-right: auto}
+.dialog-actions > .flat:not(.notice) {color: var(--ink)}
+
+/* Form sections share the same rhythm across entry, preferences and review. */
+.dialog-section {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    margin-top: 5px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+}
+.dialog-label {flex-wrap: wrap; justify-content: space-between}
+.dialog-label h3 {font-size: 15px}
+.dialog-body :is(label, .tl-field) {min-width: 0}
+.dialog-body :is(label, tl-choice) > :is(input:not([type=checkbox]), textarea, select, .tl-select),
+.dialog-body .tl-stamp {
+    background: color-mix(in srgb, var(--inner) 65%, var(--card));
+    color: var(--ink);
+    font-size: 14px;
+    border-radius: 8px;
+    min-height: 38px;
+}
+.dialog-body :is(label, tl-choice) > :is(input:not([type=checkbox]), textarea, select):focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.dialog-body label > input[readonly] {background: var(--card); color: var(--muted)}
+.dialog-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--ink);
+    font-size: 13px;
+}
+.dialog-check input {margin: 0; width: 15px; height: 15px}
+.column-options {display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 4px 8px}
+.column-options .dialog-check {border-radius: 7px; padding: 8px}
+.column-options .dialog-check:hover {background: var(--inner)}
+.column-options small {margin: 8px 8px 0}
+.settings-dialog .form {gap: 12px 18px}
+.order-dialog .trio {grid-template-columns: repeat(3, minmax(0, 1fr))}
+.order-dialog #images::file-selector-button {
+    margin-right: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+}
+.order-dialog #attachments:empty, #watchlistError:empty {display: none}
+@media (min-width: 895px) {
+    .order-dialog .trio:has(#risk) {grid-template-columns: repeat(5, minmax(0, 1fr))}
+}
+@media (max-height: 760px) {
+    .dialog-head, .dialog-actions {padding-block: 10px}
+    .dialog-body {padding-block: 14px}
+    .dialog-section {padding-top: 12px; gap: 9px}
+}
+@media (prefers-reduced-motion: no-preference) {
+    .lab-dialog[open] {animation: dialog-appear .14s ease-out}
+    @keyframes dialog-appear {from {opacity: 0} to {opacity: 1}}
+}

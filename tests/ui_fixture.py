@@ -1,4 +1,4 @@
-"""Optional Edge integration test. Run from the project root with Playwright available to Node."""
+"""Optional Edge integration test. Run from the project root after npm ci."""
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory

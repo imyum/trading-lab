@@ -1,0 +1,71 @@
+/* Both sections edit one draft. The catalog and the ordered list scroll separately. */
+#layout-dialog {
+    width:min(900px,94vw);
+    height:min(730px,86dvh);
+    user-select:none;
+    --layout-pad:clamp(16px,1.55vw,24px);
+}
+#layout-dialog .dialog-body {display:flex;flex-direction:column;flex:1;padding:0;overflow:hidden}
+.layout-toolbar, .layout-width, .order-heading {display:flex;align-items:center;gap:12px}
+.layout-toolbar {
+    justify-content:space-between;padding:14px var(--layout-pad);border-bottom:1px solid var(--border);
+}
+.layout-width {font-size:13px;color:var(--muted)}
+.layout-toolbar .segments button {font-size:13px;min-height:30px;padding:4px 17px}
+.layout-toolbar .layout-width button {padding-inline:12px}
+.layout-panes {
+    min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(308px,1fr);
+}
+.layout-catalog, .ordered-list {
+    overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-block:10px;
+    padding:16px var(--layout-pad) 20px;
+}
+.layout-catalog {padding-block:14px}
+.layout-catalog section+section {margin-top:14px}
+.layout-catalog h3 {font-size:13px;font-weight:550;color:var(--muted);margin-bottom:6px}
+.layout-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.layout-choices button {
+    background:none;border-radius:8px;gap:9px;min-height:36px;justify-content:flex-start;
+    font-weight:450;padding:6px 11px;font-size:13px;
+}
+.layout-choices button>span:last-child {margin-left:auto;color:var(--muted)}
+.metric-catalog .layout-choices {grid-template-columns:repeat(3,minmax(0,1fr))}
+.metric-catalog button {gap:5px;padding-inline:9px}
+.layout-choices button[aria-pressed=true] {background:var(--inner);border-color:transparent;font-weight:550}
+.layout-choices button[aria-pressed=true]>span:last-child {color:var(--ink)}
+.layout-choices button:hover {border-color:var(--muted)}
+.layout-choices .icon {width:16px;height:16px}
+.layout-choices [aria-pressed=true] span:last-child .icon {stroke-width:2.2}
+.layout-order {
+    display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--border);
+    background:color-mix(in srgb,var(--inner) 55%,var(--card));
+}
+.order-heading {padding:16px var(--layout-pad) 6px;justify-content:space-between}
+.ordered-list {padding-top:4px;min-height:0}
+.ordered-list p {text-align:center;margin-top:30px}
+.row-marker {display:flex;align-items:center;gap:10px;margin:6px 0 9px;font-size:12px;color:var(--muted)}
+.row-marker:not(:first-child) {margin-top:16px}
+.row-marker::after {content:"";height:1px;background:var(--border);flex:1}
+.layout-picked {
+    position:relative;display:flex;align-items:center;gap:3px;height:42px;margin-bottom:7px;
+    background:var(--card);border:1px solid var(--border);border-radius:9px;padding-inline:8px;
+    box-shadow:0 1px 2px #00000006;cursor:grab;
+}
+.layout-picked>span:first-child .icon {stroke-width:3;color:var(--muted);width:16px}
+.picked-name {flex:1;padding-left:4px;font-size:13px;white-space:nowrap}
+.layout-picked button {height:26px;width:26px;padding:0;border:0;background:none;color:var(--muted)}
+.layout-picked button:enabled:hover {background:var(--inner);color:var(--ink)}
+.layout-picked button:disabled {opacity:.23}
+.layout-picked button .icon {width:16px;height:16px}
+.layout-picked.is-dragging {opacity:.4}
+.layout-picked[data-insert]::after {
+    content:"";position:absolute;left:2px;right:2px;height:2px;border-radius:2px;background:var(--accent);
+}
+.layout-picked[data-insert=before]::after {top:-5px}
+.layout-picked[data-insert=after]::after {bottom:-5px}
+#layout-dialog .layout-reset {margin-right:auto;color:var(--muted);padding-inline:8px;margin-left:-8px}
+@media (max-height:760px) {
+    #layout-dialog {height:var(--dialog-height);max-height:var(--dialog-height)}
+    .layout-toolbar {padding-block:10px}
+    .layout-picked {height:38px}
+}

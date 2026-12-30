@@ -1,7 +1,7 @@
 // Run with a local fixture containing multiple trading days, e.g. tests/optimizer_fixture.py.
-const {chromium}=require("playwright");
+const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
-const {enterWorkbench}=require("./workbench.cjs");
+const {enterWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -10,7 +10,7 @@ const {enterWorkbench}=require("./workbench.cjs");
         page.on("pageerror",err=>{errors.push(err.message);console.error(err);});
         const el=s=>page.locator(s);
         const click=name=>page.getByRole("button",{name,exact:true}).first().click();
-        const nav=name=>el('aside [title="'+name+'"]').click();
+        const nav=name=>openTool(page,name);
         const snap=async name=>{
             if(process.env.SAVE_SHOTS)await page.screenshot({path:"build/search-"+name+".png"});
             assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true);
@@ -34,7 +34,7 @@ const {enterWorkbench}=require("./workbench.cjs");
         await click("恢复原始");assert.equal(await el("#minPlan").inputValue(),"0");
         await click("自动寻优");
         for(const name of ["回撤","均衡","稳定性","收益"])await click(name);
-        await click("切换主题");await page.setViewportSize({width:940,height:601});
+        await toggleTheme(page);await page.setViewportSize({width:940,height:601});
         await snap("compact");
         await el("summary").filter({hasText:"四段滚动检验"}).click();
         await el("details[open] tbody").waitFor();

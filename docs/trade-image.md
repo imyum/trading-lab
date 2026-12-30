@@ -1,6 +1,23 @@
 # 截图识别与验证
 
-[订单表单](../studio/app.js)将单张原图解码到 Canvas，向 [LabTradeImage.read](../studio/trade-image.js) 传入像素和候选合约。识别器只返回 `fields`、`warnings`、可选 `timeZone` 和平仓建议 `exitCandidate`、`exitReason`。表单负责时区换算、冲突检查和用户确认。见[补录操作](guide.md#从-tradingview-截图补录订单)。
+[项目首页](../README.md) · [订单补录](guide.md#从-tradingview-截图补录订单) · [贡献指南](../CONTRIBUTING.md)
+
+在「订单管理」新增或编辑订单时，可以粘贴一张 TradingView 仓位截图。识别只在本机进行。请逐项核对，尤其要检查标的、时区和实际离场价，再保存订单。
+
+## 识别不完整时
+
+| 表现 | 检查事项 |
+| --- | --- |
+| 只添加了附件 | 一次只添加一张原尺寸浅色 PNG。若有多笔仓位，先在 TradingView 中选中目标再截图 |
+| 没有标的或价格 | 保留左上角标的、完整仓位框和右侧价格轴。避免裁切、缩放和价签互相遮挡 |
+| 没有时间 | 选中仓位，保留蓝色控制点和底部两枚中文时间标签 |
+| 没有平仓建议 | 核对挂单状态、是否已填平仓价、截图计划是否与表单冲突。改过计划或分批成交时直接手填实际均价 |
+
+已手动填写的字段会优先保留。仍有歧义时请手填，保留原图供之后复盘。
+
+## 识别器与表单
+
+[订单表单](../studio/app.js)将单张原图解码到 Canvas，向 [LabTradeImage.read](../studio/trade-image.js) 传入像素和候选合约。识别器返回 `fields`、`warnings`、可选 `timeZone` 和平仓建议 `exitCandidate`、`exitReason`。表单负责时区换算、冲突检查和用户确认。
 
 ## 识别顺序
 

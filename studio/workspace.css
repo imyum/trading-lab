@@ -1,0 +1,162 @@
+/* Shared surfaces for review, analysis, research and account pages. */
+:root {
+    --panel-radius: 13px;
+    --panel-pad: clamp(14px, 1.4vw, 24px);
+    --panel-gap: clamp(11px, 1vw, 18px);
+    --divider: color-mix(in srgb, var(--border) 65%, var(--card));
+    --hover-edge: color-mix(in srgb, var(--muted) 58%, var(--border));
+    --row-hover: color-mix(in srgb, var(--ink) 5%, var(--card));
+}
+
+#page :is(.grid, .dash, .duo, .kpis, .trio, .quad, .gallery) {gap:var(--panel-gap)}
+.card, .kpi {
+    min-width:0;
+    background:var(--card);
+    border:1px solid var(--border);
+    border-radius:var(--panel-radius);
+    padding:var(--panel-pad);
+}
+.card-heading {margin-bottom:var(--panel-gap)}
+.card-heading h2 {font-size:clamp(15px,1.1vw,18px);font-weight:630;letter-spacing:-.02em}
+.card-heading h2 small {letter-spacing:0;font-weight:500}
+.card-heading>button.flat {color:var(--ink)}
+.card-heading>button.flat .icon {order:1;width:15px;height:15px}
+.card>.scroll+p, .card>p+.scroll, #watchlistStatus+.scroll {margin-top:14px}
+.empty {text-align:center;color:var(--muted);font-size:13px;padding:36px 12px;text-wrap:balance}
+#page>.grid>.empty {padding-block:clamp(60px,14vh,160px)}
+
+/* A metric, its value and its context stay aligned across a row. */
+.kpi {
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    justify-content:flex-start;
+    gap:0;
+    position:relative;
+    padding:clamp(13px,1.15vw,20px) var(--panel-pad);
+    overflow:hidden;
+    text-align:left;
+    white-space:normal;
+    font:inherit;
+}
+.kpi>small:first-child, .wallet-summary small {font-size:13px;font-weight:500}
+.kpi b, .big {
+    display:block;
+    font:600 clamp(22px,1.85vw,32px)/1.4 "Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif;
+    letter-spacing:-.025em;
+}
+.kpi b {margin:5px 0 4px}
+.kpi b+small {margin-top:auto}
+.kpi svg.spark {position:absolute;right:15px;top:24px;width:31%;height:35px;pointer-events:none}
+.kpi[data-act], .shot, .story {transition:border-color .15s,background-color .15s}
+#page :is(.kpi[data-act],.shot):hover {border-color:var(--hover-edge);background:var(--card)}
+#page .hold-summary[data-act]:hover {border-color:var(--hover-edge)}
+.home-panels .cost-result, .card .hold-summary {border:0;background:var(--row-hover);border-radius:9px}
+.chart .tick {stroke:var(--divider);vector-effect:non-scaling-stroke}
+.chart polyline, .chart path[stroke-width] {vector-effect:non-scaling-stroke}
+
+/* Segmented controls and compact status labels. */
+.segments {max-width:100%;gap:2px;padding:3px;border-radius:10px;background:var(--inner)}
+.segments button, button.chip {
+    padding:5px 11px;
+    font-size:12px;
+    font-weight:500;
+    color:var(--muted);
+    background:transparent;
+    border:1px solid transparent;
+    border-radius:7px;
+}
+.segments button:hover, .chip:hover {color:var(--ink)}
+.segments button.active {
+    color:var(--ink);
+    background:var(--card);
+    font-weight:600;
+    box-shadow:0 1px 3px #0002;
+}
+button.chip.active {color:var(--accent);background:var(--wash)}
+.pill {
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+    padding:2px 8px;
+    border-radius:6px;
+    white-space:nowrap;
+    font-size:12px;
+    font-weight:500;
+    color:var(--muted);
+    background:var(--inner);
+}
+.pill:is(.notice,.emphasis) {background:var(--wash);color:var(--accent)}
+.pill:is(.pos,.neg) {background:var(--row-hover);font-weight:600}
+.bar {display:flex;height:7px;border-radius:5px;overflow:hidden;background:var(--inner)}
+.bar i {display:block;height:100%;background:currentColor}
+
+/* Plain and interactive list rows share the same baseline. */
+button.line {
+    width:100%;
+    border:0;
+    border-radius:0;
+    background:transparent;
+    white-space:normal;
+    font:inherit;
+    text-align:left;
+}
+.line, button.line {padding:10px 0;border-bottom:1px solid var(--divider)}
+.line:last-child {border-bottom:none}
+.line.between>span:last-child {text-align:right;font-weight:550}
+#page [data-act].line:hover {background:var(--row-hover)}
+.story {
+    display:block;
+    width:100%;
+    padding:12px 14px;
+    text-align:left;
+    white-space:normal;
+    background:var(--row-hover);
+    border:1px solid transparent;
+    border-radius:9px;
+}
+.story:hover {border-color:var(--hover-edge)}
+.story .between {gap:4px}
+.story+.story {margin-top:8px}
+.story-detail {display:block;color:var(--muted);margin-top:5px;font-size:12px;font-weight:400}
+.gallery .shot {border-radius:var(--panel-radius)}
+.gallery .shot .empty {display:grid;place-items:center;background:var(--inner)}
+
+/* Keep header and frozen ledger cells opaque when scrolling in both axes. */
+.scroll {
+    --head-fill: color-mix(in srgb, var(--inner) 78%, var(--card));
+    max-height:66vh;
+    min-width:0;
+    overflow:auto;
+    border-radius:8px;
+    overscroll-behavior-inline:contain;
+}
+table {
+    width:100%;
+    border-collapse:separate;
+    border-spacing:0;
+    white-space:nowrap;
+    font-size:13px;
+    font-variant-numeric:tabular-nums;
+}
+td, th {padding:11px 13px;text-align:right;border-bottom:1px solid var(--divider)}
+td:first-child, th:first-child {text-align:left}
+th {
+    position:sticky;
+    top:0;
+    z-index:1;
+    padding-block:10px;
+    background:var(--head-fill,var(--inner));
+    color:var(--muted);
+    font-size:12px;
+    font-weight:550;
+}
+.scroll.ledger th:first-child {background:var(--head-fill)}
+.scroll.ledger th.moving, th[data-act]:hover {background:var(--wash);color:var(--ink)}
+tbody tr:hover, .ledger tbody tr:hover td:first-child {background:var(--row-hover)}
+tr:last-child td {border-bottom:0}
+td.clip {max-width:205px;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1150px) {
+    td, th {padding-inline:10px}
+    .segments button {padding-inline:9px}
+}

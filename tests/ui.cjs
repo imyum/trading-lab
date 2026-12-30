@@ -1,6 +1,6 @@
-const {chromium}=require("playwright");
+const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
-const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
+const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -10,7 +10,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         p.on("pageerror",err=>{console.error(err);errors.push(err.message);});
         const el=s=>p.locator(s);
         const click=name=>p.getByRole("button",{name,exact:true}).click();
-        const nav=name=>el('aside [title="'+name+'"]').click();
+        const nav=name=>openTool(p,name);
         async function choose(id,text){
             await el("#"+id+" .tl-select").click();
             await el("#"+id+" [role=option]").getByText(text,{exact:true}).click();
@@ -45,7 +45,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
             }
             assert.equal(await style(".range-value .neg","color"),down);
             assert.equal(await style(".chart .drawdown polyline","stroke"),down);
-            const nonGray=await el("body,aside,aside *,header *,button,.card,.kpi,.segments").evaluateAll(nodes=>
+            const nonGray=await el("main,main header *,main button,main .card,main .kpi,main .segments").evaluateAll(nodes=>
                 nodes.flatMap(n=>{
                     const s=getComputedStyle(n);
                     return [s.backgroundColor,s.borderTopColor,s.color].filter(c=>{
@@ -71,7 +71,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         async function checkSplash(){
             await splash.waitFor();
             await el("#splash svg path.average").waitFor({state:"attached"});
-            assert.equal(await el("#splash g.candle").count(),45);
+            assert.equal(await el("#splash g.candle").count(),60);
             assert.equal((await el("#splash text").allTextContents()).join("").replace(/\s/g,""),"TradingLab");
             const start=await splash.evaluate(s=>Math.min(performance.now(),...s.getAnimations({subtree:true})
                 .map(a=>a.startTime).filter(Number.isFinite)));
@@ -102,6 +102,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
             return resume;
         }
         // Manual entry is possible even while the first snapshot is in flight.
+        await p.route("**/splash-market",route=>route.fulfill({json:{bars:[]}}));
         const resume=await holdEmptySnapshot();
         const reading=p.waitForRequest("**/snapshot");
         await p.goto(process.argv[2]);
@@ -116,7 +117,11 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
             }
         });
         await enterWorkbench(p);
+        const firstSnapshot=p.waitForResponse("**/snapshot",{timeout:12000});
         resume();
+        assert.ok((await firstSnapshot).ok());
+        await el('#summary [data-destination="wins"]').filter({hasText:"暂无平仓记录"}).waitFor();
+        await nav("复盘总览");
         await el("#page").filter({hasText:"暂无有效交易"}).waitFor();
         assert.equal(await el("#splash").count(),0);
 
@@ -132,6 +137,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await waitUntil(ready,1500);
         assert.equal(await countingDown(),true);
         await checkAutoEntry(ready,3850,6000);
+        await nav("复盘总览");
         await el("#page").filter({hasText:"暂无有效交易"}).waitFor();
 
         const startup=p.waitForResponse(r=>r.url().endsWith("/sync"),{timeout:7000});
@@ -143,6 +149,12 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         assert.equal(await countingDown(),true);
         assert.equal(await el("#splash .lab").evaluate(e=>getComputedStyle(e).opacity),"1");
         await checkMarketPalette();
+        assert.equal(await el("#splash .market").getAttribute("data-market"),"sample");
+        for(const control of ["#splash .enter","#splash .theme"]){
+            assert.equal(await style(control,"backdropFilter"),"none");
+            assert.equal(await style(control,"boxShadow"),"none");
+            assert.equal(await style(control,"backgroundColor"),"rgba(0, 0, 0, 0)");
+        }
         for(const [width,height] of [[940,601],[1504,921],[1280,880]]){
             await p.setViewportSize({width,height});
             assert.ok(await el("#splash").evaluate(s=>{
@@ -171,57 +183,55 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await el("#splash figcaption").hover();
         await checkAutoEntry(switched,6100,8500);
         await el("html.light").waitFor();
-        await el("#rail-toggle").waitFor();
+        await el("#launchpad").waitFor();
+        assert.deepEqual(await el("#tools [data-tool]:visible").evaluateAll(items=>items.map(x=>x.dataset.tool)),
+            ["home","calendar","risk","orders"]);
+        assert.equal(await el("#brand-home img").evaluate(img=>img.naturalWidth>0),true);
+        assert.equal(await el("aside,#rail-toggle").count(),0);
+        await nav("复盘总览");
         await checkDashboardPalette();
-        assert.equal(await el("aside nav button").count(),15);
-        assert.equal(await el(".brand img").evaluate(img=>img.naturalWidth>0),true);
-        assert.doesNotMatch(await el("aside").innerText(),/本地运行/);
-        await p.mouse.move(410,40);
-        const finishSidebar=()=>p.evaluate(async()=>{
-            for(const node of document.querySelectorAll("aside,main")){
-                await Promise.allSettled(node.getAnimations().map(a=>a.finished));
-            }
-        });
         for(const [width,height] of [[1504,921],[1366,730],[1280,800],[940,601],[1280,880]]){
             await p.setViewportSize({width,height});
-            await p.waitForFunction(n=>document.documentElement.classList.contains("compact")===n,width<=1020);
-            await finishSidebar();
-            for(const target of ["aside","aside nav","body"]){
-                assert.ok(await el(target).evaluate(e=>e.scrollWidth<=e.clientWidth&&(e===document.body||e.scrollHeight<=e.clientHeight)),target+" at "+width);
-            }
+            assert.equal(await el("aside,#rail-toggle").count(),0);
+            assert.ok(await el("main").evaluate(e=>{
+                const box=e.getBoundingClientRect();
+                return box.left===0&&box.right===document.documentElement.clientWidth;
+            }),"full-width workspace at "+width);
+            for(const target of ["#titlebar","main","body"])
+                assert.ok(await el(target).evaluate(e=>e.scrollWidth<=e.clientWidth),target+" at "+width);
         }
-        const wide=await el("aside").evaluate(e=>e.offsetWidth);
-        const moving=()=>p.waitForFunction(w=>{
-            const width=document.querySelector("aside").getBoundingClientRect().width;
-            return width>66&&width<w;
-        },wide);
-        await click("收起侧栏");
-        await el("html.compact").waitFor();
-        await moving();
-        await finishSidebar();
-        const margin=()=>el("main").evaluate(e=>e.offsetLeft);
-        const narrow=await margin();
-        assert.equal(narrow,66);
-        assert.equal(await el("aside").evaluate(e=>e.offsetWidth),narrow);
+        // The hover fill belongs to the whole tab, including the space around its title.
+        await el("#new-tab").click();
+        await el("#launchpad").waitFor();
+        const firstTab=el("#tabs .desk-tab").first();
+        const tabFill=()=>firstTab.evaluate(async tab=>{
+            await Promise.allSettled(tab.getAnimations({subtree:true})
+                .filter(a=>a instanceof CSSTransition).map(a=>a.finished));
+            return getComputedStyle(tab).backgroundColor;
+        });
+        const edge={position:{x:2,y:16}};
+        const checkTabHover=async()=>{
+            await firstTab.locator("[role=tab]").hover();
+            const hover=await tabFill();
+            assert.equal(await style("#tabs [role=tab]","backgroundColor"),"rgba(0, 0, 0, 0)");
+            await firstTab.hover(edge);
+            assert.equal(await tabFill(),hover);
+            return hover;
+        };
+        const idle=await tabFill();
+        assert.notEqual(await checkTabHover(),idle);
+        await firstTab.click(edge);
+        await el("main header h1").filter({hasText:"复盘总览"}).waitFor();
+        await checkTabHover();
+        await firstTab.locator("[role=tab]").press("ArrowRight");
+        await el("#launchpad").waitFor();
+        await el("#tabs .close-tab").last().click();
+        await el(".home-summary").waitFor();
+        assert.equal(await el("#tabs [role=tab]").count(),1);
         await reloadWorkbench(p);
         await el("html.light").waitFor();
-        await el("html.compact").waitFor();
-        await el("aside").hover();
-        await moving();
-        await finishSidebar();
-        assert.equal(await el("aside").evaluate(e=>e.offsetWidth),wide);
-        assert.equal(await margin(),narrow);
-        await p.mouse.move(410,40);
-        await moving();
-        await finishSidebar();
-        assert.equal(await el("aside").evaluate(e=>e.offsetWidth),narrow);
-        await p.keyboard.press("Tab");
-        await el("#rail-toggle:focus-visible").waitFor();
-        await p.keyboard.press("Enter");
-        await el("html:not(.compact)").waitFor();
-        await finishSidebar();
-        assert.ok(await margin()>narrow);
-        await click("切换主题");
+        await nav("复盘总览");
+        await toggleTheme(p);
         await el("html:not(.light)").waitFor();
         await checkDashboardPalette();
         const axes=await el(".home-panels .chart polyline").evaluateAll(lines=>lines.map(line=>Array.from(line.points,p=>p.x)));
@@ -350,7 +360,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         assert.match(await el("#page th").filter({hasText:"平均成本 R"}).innerText(),/↓/);
         for(const name of ["复盘总览","交易习惯","回撤与成本","规则实验","交易日历","截图复盘","订单管理","心得日记"]){
             await nav(name);
-            assert.equal(await el("h1").innerText(),name);
+            assert.equal(await el("main header h1").innerText(),name);
             assert.doesNotMatch(await el("#page").innerText(),/NaN|undefined/);
             if(name==="回撤与成本"){
                 assert.equal(await el(".risk-summary .kpi").nth(3).locator("b").innerText(),initialCost);

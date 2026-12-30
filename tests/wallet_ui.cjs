@@ -1,6 +1,6 @@
-const {chromium}=require("playwright");
+const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
-const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
+const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -10,11 +10,12 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         p.on("pageerror",err=>{console.error(err);errors.push(err.message);});
         const el=s=>p.locator(s);
         const click=name=>p.getByRole("button",{name,exact:true}).click();
-        const nav=name=>el('aside [title="'+name+'"]').click();
+        const nav=name=>openTool(p,name);
         const shot=async name=>{if(process.argv[3]) await p.screenshot({path:process.argv[3]+"/"+name+".png"});};
         const waitFor=async text=>el("#page").filter({hasText:text}).waitFor();
         await p.goto(process.argv[2]);
         await enterWorkbench(p);
+        await nav("复盘总览");
         await waitFor("平均持仓时长");
         for(const width of [940,1100,1430]){
             await p.setViewportSize({width,height:920});
@@ -34,7 +35,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await nav("订单管理");
         assert.equal(await el(".trade-summary .sharpe strong").innerText(),sharpe);
         await el(".balance-tile").click();
-        assert.equal(await el("h1").innerText(),"钱包记录");
+        assert.equal(await el("main header h1").innerText(),"钱包记录");
         await nav("交易习惯");
         assert.equal(await el(".trio .card").filter({hasText:"本笔胜率"}).count(),3);
         await el(".trio").scrollIntoViewIfNeeded();
@@ -141,7 +142,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         }
         for(const width of [940,1100,1430]){
             await p.setViewportSize({width,height:640});
-            // Measure both rows in the same frame, including during a sidebar transition.
+            // Measure the weekday labels and their date cells in the same frame.
             const [columns,dates]=await head.evaluate(h=>[
                 [...h.querySelectorAll("small")].map(e=>e.getBoundingClientRect().left),
                 [...document.querySelectorAll(".overview .period")].map(e=>[e.dataset.date,e.getBoundingClientRect().left])
@@ -151,7 +152,8 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await head.evaluate(e=>window.scrollTo(0,e.getBoundingClientRect().top+window.scrollY+80));
         if(!process.argv[3]){
             assert.ok((await el(".daily-overview").boundingBox()).y<0);
-            assert.equal((await head.boundingBox()).y,0);
+            const bar=await el("#titlebar").boundingBox();
+            assert.equal((await head.boundingBox()).y,bar.y+bar.height);
         }
         await p.evaluate(()=>window.scrollTo(0,0));
         await p.setViewportSize({width:1430,height:920});
@@ -203,9 +205,10 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         const before=await el(".wallet-summary b").first().innerText();
         const count=await el(".chart rect").count();
         const apply=async label=>{
+            const refreshed=p.waitForResponse(r=>r.url().endsWith("/snapshot")&&r.ok());
             await click("确认"+label);
             await el("#panel").waitFor({state:"hidden"});
-            await p.waitForLoadState("networkidle");
+            await refreshed;
         };
         await click("模拟出金");
         await el("#amount").fill("60");
@@ -213,6 +216,8 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await el(".confirm-wallet").waitFor();
         await shot("preview");
         await click("返回修改");
+        await el("#zoom").waitFor({state:"hidden"});
+        assert.equal(await el("#amount").inputValue(),"60");
         await click("预览变动");
         await apply("模拟出金");
         assert.equal(+await el(".wallet-summary b").first().innerText(),+(+before-60).toFixed(2));
@@ -250,7 +255,7 @@ const {enterWorkbench,reloadWorkbench}=require("./workbench.cjs");
         await el("#pageNumber").fill("1");
         await el("#pageNumber").press("Enter");
         assert.equal(await el(".ledger tbody td").first().innerText(),"#1");
-        await click("切换主题");
+        await toggleTheme(p);
         await el("html.light").waitFor();
         await reloadWorkbench(p);
         await nav("订单管理");
