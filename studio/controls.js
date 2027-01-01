@@ -24,7 +24,8 @@ function createControls({act,esc,uniq}) {
         theme:"M20 14a9 9 0 0 1-10-11A9.4 9.4 0 1 0 20 14z",sync:"M4 10a8 8 0 0 1 14-3l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 3l-2-3m0 6v-6h6",
         arrow:"M5 12h14m-6-6 6 6-6 6",play:"M6 4v16l14-8z"
     };
-    const icon=k=>'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>';
+    const icon=k=>k==="homepage" ? '<img class="icon" src="brand.svg" alt="" draggable="false">' :
+        '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>';
     const btn=(s,fn,cls="",i="",pressed)=>'<button type="button" class="'+cls+'" '+(pressed==null?"":'aria-pressed="'+pressed+'" ')+act(fn)+'>'+(i?icon(i):"")+s+'</button>';
     const segments=(options,value,fn)=>'<div class="segments" role="group">'+options.map(v=>btn(esc(v),()=>fn(v),v===value?"active":"","",v===value)).join("")+'</div>';
     function choiceField(id,items,value,title,free=false,placeholder=""){

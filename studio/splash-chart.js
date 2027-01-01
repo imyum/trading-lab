@@ -54,17 +54,51 @@ const splashChart = (() => {
         return right>326&&right>bottom(chart.slice(0,26))+24;
     }
 
-    async function load(read,show){
-        const cached=await read("splash-cache");
+    async function load(read,show,cacheFirst=true){
+        const cached=cacheFirst?await read("splash-cache"):null;
         const initial=project(cached?.bars);
         if(initial){
-            show(initial,"cache");
+            show(initial,"cache",cached.bars.at(-1)[0]);
             if(!cached.stale)return;
         }
         const latest=await read("splash-market");
         if(initial&&latest?.source==="cache")return; // Refresh failed. Keep the cached curve still.
         const updated=project(latest?.bars);
-        if(updated)show(updated,latest.source==="cache"?"cache":"live");
+        if(updated)show(updated,latest.source==="cache"?"cache":"live",latest.bars.at(-1)[0]);
+    }
+
+    // The splash and home page share one projection, including during session restore.
+    function createMarket(read){
+        const fallback=sample(),listeners=new Set();
+        let current={chart:fallback,source:"sample",stamp:0},request;
+        function subscribe(show,signal){
+            if(signal?.aborted)return;
+            listeners.add(show);
+            signal?.addEventListener("abort",()=>listeners.delete(show),{once:true});
+            show(current.chart,current.source,current.stamp);
+        }
+        function publish(chart,source,stamp){
+            // An hourly check can return the very same CSV. Don't restart the animation.
+            if(source==="cache"&&stamp<=current.stamp&&current.source!=="sample")return;
+            current={chart,source,stamp};
+            for(const show of listeners)show(chart,source,stamp);
+        }
+        async function refresh({reset=false}={}){
+            if(reset){
+                request?.abort();
+                publish(fallback,"sample",0);
+            }else if(request)return;
+            const controller=request=new AbortController();
+            const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(4850)]);
+            try{
+                await load(path=>signal.aborted?undefined:read(path,signal),(chart,source,stamp)=>{
+                    if(!signal.aborted)publish(chart,source,stamp);
+                },current.source==="sample");
+            }finally{
+                if(request===controller)request=undefined;
+            }
+        }
+        return {sample:fallback,subscribe,refresh};
     }
 
     function interpolate(from,to,t){
@@ -76,7 +110,7 @@ const splashChart = (() => {
             return {open:mix("open"),high:mix("high"),low:mix("low"),close:mix("close"),average:mix("average")};
         });
     }
-    return {sample,project,interpolate,wordmarkOnLeft,load};
+    return {sample,project,interpolate,wordmarkOnLeft,load,createMarket};
 })();
 
 if(typeof module!=="undefined")module.exports=splashChart;

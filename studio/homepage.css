@@ -1,0 +1,405 @@
+/* Monochrome artwork from the published Trading Lab homepage. */
+:host {
+    display: block;
+    container-type: size;
+    color-scheme: dark;
+    --bg: #0b0b0b;
+    --ink: #f3f3f3;
+    --muted: #959595;
+    font:
+        16px/normal Arial,
+        Helvetica,
+        sans-serif;
+    color: var(--ink);
+    user-select: none;
+}
+:host-context(.light) #app {
+    filter: invert(1);
+}
+* {
+    box-sizing: border-box;
+}
+button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+}
+button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 5px;
+}
+button:disabled {
+    cursor: default;
+}
+#app {
+    height: 100%;
+    min-height: 350px;
+    position: relative;
+    isolation: isolate;
+    overflow: clip;
+    background: var(--bg);
+}
+#field {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+}
+#drag {
+    position: absolute;
+    inset: 14% 0 17%;
+    touch-action: none;
+    cursor: grab;
+    z-index: 0;
+}
+#drag:active {
+    cursor: grabbing;
+}
+.grain {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: repeating-linear-gradient(0deg, transparent 0 3px, #fff 3px 4px);
+    opacity: 0.022;
+}
+.right-top {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: clamp(20px, 4vw, 48px);
+    text-align: right;
+    line-height: 1.5;
+    pointer-events: none;
+    z-index: 5;
+}
+.mono {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+}
+.subtle {
+    color: var(--muted);
+}
+.corner {
+    position: absolute;
+    inset: 13% 4% 14%;
+    border: 1px solid #202020;
+    pointer-events: none;
+    z-index: -1;
+}
+.corner:before,
+.corner:after {
+    content: "";
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    border-color: #777;
+    border-style: solid;
+}
+.corner:before {
+    left: -1px;
+    top: -1px;
+    border-width: 1px 0 0 1px;
+}
+.corner:after {
+    right: -1px;
+    bottom: -1px;
+    border-width: 0 1px 1px 0;
+}
+.center {
+    position: absolute;
+    inset: 18% 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 14px;
+    z-index: 3;
+    pointer-events: none;
+}
+.kicker {
+    font-size: 12px;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: #9d9d9d;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: 0.6s;
+}
+.title {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0;
+    font-size: clamp(35px, 9.8vw, 158px);
+    font-weight: 950;
+    letter-spacing: -0.065em;
+    line-height: 0.95;
+    margin-left: -0.06em;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.35s;
+    position: relative;
+}
+.letter {
+    font-size: inherit;
+    font-weight: inherit;
+    letter-spacing: inherit;
+    padding: 0 0.02em;
+    line-height: 1;
+    position: relative;
+    margin: 0;
+    transform: translateY(0);
+    transition:
+        transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1),
+        color 0.3s;
+    pointer-events: none;
+}
+.letter.space {
+    margin-left: 0.2em;
+}
+.letter:after {
+    content: attr(data-char);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    clip-path: polygon(0 66%, 100% 40%, 100% 100%, 0 100%);
+    color: #929292;
+    opacity: 0.8;
+    transition:
+        clip-path 0.4s,
+        color 0.4s;
+}
+.letter.selected,
+.letter:hover {
+    color: #fff;
+    transform: translateY(-0.045em);
+}
+.letter.selected:after,
+.letter:hover:after {
+    color: #505050;
+    clip-path: polygon(0 44%, 100% 67%, 100% 100%, 0 100%);
+}
+.letter.selected {
+    filter: drop-shadow(0 0 14px #bbbbbb44);
+}
+.detail {
+    height: 78px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: 0.5s;
+    pointer-events: none;
+}
+.detail strong {
+    font-family: ui-monospace, monospace;
+    font-weight: 700;
+    font-size: clamp(20px, 3vw, 34px);
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+}
+.detail span {
+    color: #b2b2b2;
+    font-size: 14px;
+    letter-spacing: 0.03em;
+}
+#app.ready .title,
+#app.ready .kicker,
+#app.ready .detail {
+    opacity: 1;
+    transform: none;
+}
+#app.ready .letter {
+    pointer-events: auto;
+}
+.footer {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: clamp(20px, 4vw, 48px);
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) auto minmax(140px, 1fr);
+    align-items: end;
+    gap: 18px;
+    z-index: 6;
+}
+.loadlabel {
+    font-size: clamp(9px, 1vw, 11px);
+    letter-spacing: 0.06em;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: #b9b9b9;
+    max-width: 300px;
+}
+.progress {
+    height: 2px;
+    width: 100%;
+    max-width: 300px;
+    background: #2b2b2b;
+    margin-top: 12px;
+}
+.progress div {
+    height: 100%;
+    background: #eee;
+    width: 0;
+    transition: width 0.15s linear;
+}
+.enter {
+    background: #e8e8e8;
+    color: #0b0b0b;
+    min-width: 170px;
+    padding: 14px 24px;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    transition:
+        transform 0.25s,
+        background 0.25s,
+        opacity 0.4s;
+}
+.enter:hover {
+    transform: translateY(-3px);
+    background: #fff;
+}
+.enter:disabled {
+    opacity: 0.37;
+    transform: none;
+}
+.foot-right {
+    display: flex;
+    justify-content: flex-end;
+    gap: 13px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.ctl {
+    font-size: 12px;
+    color: #aaa;
+    letter-spacing: 0.07em;
+    white-space: nowrap;
+    padding: 8px 0;
+    border-bottom: 1px solid #333;
+}
+.ctl:hover {
+    color: #fff;
+    border-color: #fff;
+}
+.note {
+    position: absolute;
+    right: 5%;
+    bottom: 17%;
+    font-size: 11px;
+    color: #777;
+    letter-spacing: 0.07em;
+    pointer-events: none;
+}
+@media (max-width: 640px) {
+    .footer {
+        padding: 20px;
+        gap: 12px;
+        grid-template-columns: 1fr 1fr;
+    }
+    .enter {
+        grid-column: 1/-1;
+        grid-row: 1;
+        justify-self: center;
+        min-width: 150px;
+        padding: 12px 20px;
+    }
+    .foot-right {
+        gap: 10px;
+    }
+    .loadlabel {
+        font-size: 9px;
+        letter-spacing: 0;
+        gap: 5px;
+    }
+    .loadlabel #status {
+        white-space: normal;
+    }
+    .corner {
+        inset: 13% 4% 21%;
+    }
+    .title {
+        font-size: clamp(32px, 9.8vw, 67px);
+    }
+    .detail {
+        gap: 7px;
+    }
+    .detail strong {
+        font-size: 22px;
+    }
+    .detail span {
+        font-size: 13px;
+    }
+    .note {
+        bottom: 25%;
+        font-size: 10px;
+    }
+    .right-top {
+        padding: 20px;
+        font-size: 10px;
+    }
+    .center {
+        inset: 14% 0 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    * {
+        scroll-behavior: auto !important;
+        transition-duration: 0.05s !important;
+        animation-duration: 0.05s !important;
+    }
+}
+#feed-label {
+    position: absolute;
+    top: 14%;
+    width: 100%;
+    text-align: center;
+    font: 12px ui-monospace, Consolas, monospace;
+    color: #c0c0c0;
+    pointer-events: none;
+}
+#feed-label, .kicker, .right-top {
+    text-shadow: 0 0 3px var(--bg), 0 0 6px var(--bg), 0 0 9px var(--bg);
+}
+@container (max-height:740px) {
+    .right-top,
+    .footer {
+        padding-block: clamp(15px, 4cqh, 30px);
+    }
+    .title {
+        font-size: min(9.8vw, 16cqh);
+    }
+    .detail {
+        height: 68px;
+    }
+    .note {
+        bottom: 16%;
+    }
+}
+@media (max-width: 640px) {
+    .note {
+        display: none;
+    }
+    #feed-label {
+        font-size: 10px;
+        padding-inline: 10px;
+    }
+    .kicker {
+        font-size: 10px;
+        letter-spacing: 0.15em;
+    }
+}

@@ -22,7 +22,7 @@
 <feComposite in="rough" in2="wear" operator="in"/></filter>
 </defs></svg>
 <div id="titlebar">
-  <button id="brand-home" title="新标签页" aria-label="返回导航页"><img src="brand.svg" alt="Trading Lab" width="23" height="23"></button>
+  <button id="brand-home" title="Trading Lab 主页" aria-label="Trading Lab 主页"><img src="brand.svg" alt="Trading Lab" width="23" height="23"></button>
   <div id="tabs" role="tablist" aria-label="标签页"></div>
   <button id="new-tab" title="新建标签页 (Ctrl+T)" aria-label="新建标签页"></button>
   <div class="drag-space"></div>
@@ -30,6 +30,11 @@
   <button id="more-menu" aria-label="更多选项" title="更多选项" popovertarget="options">
     <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><circle cx="5" cy="12" r="1.55"/><circle cx="12" cy="12" r="1.55"/><circle cx="19" cy="12" r="1.55"/></svg>
   </button>
+</div>
+<div id="tab-menu" popover role="menu" aria-label="标签页操作">
+  <button role="menuitem" data-close="current" tabindex="-1">关闭当前标签页<kbd aria-hidden="true">Ctrl+W</kbd></button>
+  <button role="menuitem" data-close="others" tabindex="-1">关闭其他标签页</button>
+  <button role="menuitem" data-close="right" tabindex="-1">关闭右侧的标签页</button>
 </div>
 <div id="options" popover>
   <button id="preferences"></button>
@@ -76,5 +81,6 @@
 <script src="previews.js"></script><script src="symbols.js"></script>
 <script src="overview.js"></script><script src="layout.js"></script>
 <script src="preferences.js"></script>
-<script src="launcher.js"></script><script src="desktop.js"></script>
+<script src="launcher-drag.js"></script><script src="launcher.js"></script><script src="desktop.js"></script>
+<script src="homepage.js"></script>
 <script src="app.js"></script></body></html>

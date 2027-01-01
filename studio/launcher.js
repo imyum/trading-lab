@@ -5,19 +5,32 @@ const menu = {
     "复盘": {home:"复盘总览", market:"行情回放", calendar:"交易日历", gallery:"截图复盘", diary:"心得日记"},
     "训练": {training:"决策训练", portrait:"个人画像", strategies:"策略研究"},
     "分析": {risk:"回撤与成本", compare:"分组对照", behavior:"交易习惯", lab:"规则实验"},
-    "交易管理": {orders:"订单管理", contracts:"合约管理", wallet:"钱包记录"}
+    "交易管理": {orders:"订单管理", contracts:"合约管理", wallet:"钱包记录"},
+    "工作台": {homepage:"Trading Lab 主页"}
 };
 const nav = Object.assign({}, ...Object.values(menu));
 const navGroups = Object.entries(menu).map(([group, pages]) => [group, Object.keys(pages)]);
 
 function createLauncher(current, open, openNew, saved, saveLayout) {
-    const tools = $("#tools"), search = $("#tool-search"), drawer = $("#tool-drawer");
+    const metrics = $("#summary"), tools = $("#tools"), search = $("#tool-search"), drawer = $("#tool-drawer");
     const aliases = {diary:"心得日志", gallery:"复盘截图", market:"K线 回放", lab:"实验室", wallet:"余额 充值 出金"};
     const catalog = navGroups.flatMap(([group, keys]) => keys.map(key => ({
         key, words:[group, key, nav[key], aliases[key]].join(" ").toLowerCase()
     })));
     let layout = normalizeLayout(saved);
     let masked = false;
+
+    function drop(section, key, target) {
+        const next = target==="delete" ? removeLayoutCard(layout,section,key)
+            : moveLayoutCard(layout,section,key,target);
+        if (next===layout) return;
+        layout = next;
+        if (section==="metrics") summary();
+        else filterTools();
+        saveLayout(layout);
+    }
+    const cancelMetric = bindLauncherDrag(metrics,"metrics",()=>layout,drop);
+    const cancelTool = bindLauncherDrag(tools,"tools",()=>search.value.trim() ? null : layout,drop);
 
     // Search the entire catalog, even when no shortcuts are pinned.
     const tiles = new Map();
@@ -35,10 +48,16 @@ function createLauncher(current, open, openNew, saved, saveLayout) {
         return tiles.get(key);
     }
     function filterTools() {
+        cancelTool();
         const term = search.value.trim().toLowerCase();
         const keys = term ? catalog.filter(item => item.words.includes(term)).map(item => item.key) : layout.tools;
         tools.style.setProperty("--columns",layout.columns);
-        tools.replaceChildren(...keys.map(tileFor));
+        tools.replaceChildren(...keys.map(key=>{
+            const tile = tileFor(key);
+            // Search reuses the same nodes, but never the shortcut row breaks.
+            tile.style.gridColumnStart = !term && layout.toolBreaks?.includes(key) ? "1" : "";
+            return tile;
+        }));
         $("#no-results").hidden = !term || keys.length>0;
         $("#empty-tools").hidden = !!term || keys.length>0;
     }
@@ -72,17 +91,23 @@ function createLauncher(current, open, openNew, saved, saveLayout) {
         if (drawer.open) drawer.close();
         (event.ctrlKey || event.button===1 ? openNew : open)(button.dataset.tool);
     }
-    tools.onclick = tools.onauxclick = drawer.onclick = drawer.onauxclick = navigate;
+    for (const list of [tools,drawer]) {
+        list.onmousedown = event => {
+            if (event.button===1 && event.target.closest("[data-tool]")) event.preventDefault();
+        };
+        list.onclick = list.onauxclick = navigate;
+    }
 
     const mask = $("#mask-amounts");
     function summary() {
+        cancelMetric();
         mask.hidden = !layout.metrics.length;
         mask.title = masked ? "显示数据" : "隐藏数据";
         mask.setAttribute("aria-label",mask.title);
         mask.innerHTML = overviewEye(masked);
-        renderOverview(layout.metrics, masked, open);
+        renderOverview(layout.metrics, masked);
         if (!layout.metrics.length) {
-            $("#summary").innerHTML = '<button id="empty-summary">'+icon("plus")+'选择概览卡片</button>';
+            metrics.innerHTML = '<button id="empty-summary">'+icon("plus")+'选择概览卡片</button>';
             $("#empty-summary").onclick = () => customize("metrics");
         }
     }

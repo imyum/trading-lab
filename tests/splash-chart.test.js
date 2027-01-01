@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {sample,project,interpolate,wordmarkOnLeft,load}=require("../studio/splash-chart.js");
+const {sample,project,interpolate,wordmarkOnLeft,load,createMarket}=require("../studio/splash-chart.js");
 
 function rows(count=60){
     return Array.from({length:count},(_,i)=>[i*3600000,100,102,97,100]);
@@ -87,6 +87,59 @@ test("A failed refresh does not replay the cache or displace the simulation",asy
         await load(async path=>path==="splash-cache"?first:next,(_,source)=>seen.push(source));
         assert.deepEqual(seen,expected);
     }
+});
+
+test("Splash and home share one sample, cache read and refresh even when the splash closes early",async()=>{
+    const requests=[],splash=[],home=[],closed=new AbortController();
+    const cached=rows(160),live=rows(161);
+    let release;
+    const latest=new Promise(resolve=>release=resolve);
+    const feed=createMarket(path=>{
+        requests.push(path);
+        if(path==="splash-cache")return {bars:cached,source:"cache",stale:true};
+        return latest;
+    });
+    const pending=feed.refresh();
+    feed.subscribe((...args)=>splash.push(args),closed.signal);
+    feed.subscribe((...args)=>home.push(args));
+    assert.equal(splash[0][0],feed.sample);
+    assert.equal(home[0][0],feed.sample);
+    assert.deepEqual(home[0].slice(1),["sample",0]);
+    await feed.refresh(); // A concurrent refresh must not start another request.
+    assert.equal(splash[1][0],home[1][0]);
+    assert.deepEqual(home[1],[project(cached),"cache",cached.at(-1)[0]]);
+    closed.abort();
+    release({bars:live,source:"live"});
+    await pending;
+    assert.equal(splash.length,2);
+    assert.deepEqual(home[2],[project(live),"live",live.at(-1)[0]]);
+    const reopened=[];
+    feed.subscribe((...args)=>reopened.push(args));
+    assert.equal(reopened[0][0],home[2][0]);
+    assert.deepEqual(requests,["splash-cache","splash-market"]);
+});
+
+test("Changing symbols clears the previous chart and ignores late results from the old symbol",async()=>{
+    const seen=[],cached=rows(),next=rows(61);
+    let symbol="BTC",signal,release;
+    const feed=createMarket((path,requestSignal)=>{
+        if(symbol==="SOL")return {bars:next,source:"cache",stale:false};
+        if(path==="splash-cache")return {bars:cached,source:"cache",stale:true};
+        signal=requestSignal;
+        return new Promise(resolve=>release=resolve);
+    });
+    feed.subscribe((...args)=>seen.push(args));
+    const previous=feed.refresh();
+    await Promise.resolve();
+    symbol="SOL";
+    await feed.refresh({reset:true});
+    assert.ok(signal.aborted);
+    release({bars:rows(162),source:"live"});
+    await previous;
+    await feed.refresh(); // The same hourly cache should not trigger a replay.
+    assert.deepEqual(seen.map(([,source])=>source),["sample","cache","sample","cache"]);
+    assert.equal(seen[2][0],feed.sample);
+    assert.deepEqual(seen.at(-1),[project(next),"cache",next.at(-1)[0]]);
 });
 
 test("When direction changes the body collapses at the crossing and EMA moves with it",()=>{

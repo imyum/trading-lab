@@ -41,12 +41,12 @@
 .desktop .calendar-weekdays {top:var(--tab-height)}
 .desktop #splash .splash-controls {top:max(52px,4.5vh)}
 .desktop #splash::before {content:"";position:absolute;inset:0 0 auto;height:40px;z-index:1;app-region:drag}
-#titlebar, #launchpad, #options, #tool-drawer {user-select:none;color:var(--desk-text)}
+#titlebar, #launchpad, #options, #tab-menu, #tool-drawer {user-select:none;color:var(--desk-text)}
 #titlebar {
     position:fixed;z-index:20;inset:0 0 auto;height:var(--tab-height);padding-right:var(--controls);
     display:flex;align-items:center;gap:4px;background:var(--chrome);app-region:drag;
 }
-#titlebar button, #options button, #tool-drawer button, #launchpad button {
+#titlebar button, #options button, #tab-menu button, #tool-drawer button, #launchpad button {
     color:inherit;background:none;border:0;box-shadow:none;padding:0;
 }
 #titlebar button {app-region:no-drag;flex:none;width:32px;height:30px;border-radius:7px}
@@ -64,7 +64,7 @@
 }
 .desk-tab[data-selected=true] {color:var(--desk-text);background:var(--bg)}
 .landing .desk-tab[data-selected=true] {background:var(--desk)}
-#tabs .desk-tab:hover {background:var(--tab-hover);color:var(--desk-text)}
+#tabs .desk-tab:hover, #tabs .desk-tab:has([aria-expanded=true]) {background:var(--tab-hover);color:var(--desk-text)}
 /* Only the container paints hover. The full tab stays clickable behind the close button. */
 #tabs button[role=tab] {
     display:flex;height:100%;width:100%;border-radius:inherit;background:transparent;
@@ -80,16 +80,33 @@
     width:22px;height:22px;color:var(--desk-sub);border-radius:6px;
 }
 #tabs .close-tab .icon {width:14px;height:14px}
+#tabs [role=tab] {touch-action:none}
+#tabs [role=tab]:active, #tabs.sorting, #tabs.sorting * {cursor:grabbing}
+#tabs .moving-tab {
+    z-index:1;color:var(--desk-text);background:var(--tab-hover);
+    box-shadow:0 0 0 1px var(--desk-edge),0 3px 14px var(--tile-shadow);
+}
+@media (prefers-reduced-motion:no-preference) {
+    #tabs.sorting .desk-tab:not(.moving-tab) {transition:transform .13s ease-out}
+}
 @media (prefers-reduced-motion:reduce) {.desk-tab {transition:none}}
 
 #titlebar .drag-space {flex:1;min-width:32px;height:100%}
 #titlebar #more-menu {width:40px;margin-right:6px}
 #titlebar #restart {padding:0 12px;width:auto;color:var(--desk);background:var(--desk-text)}
-#options {
-    inset:auto;position:fixed;top:42px;right:calc(var(--controls) + 4px);
+#options, #tab-menu {
+    inset:auto;position:fixed;top:calc(var(--tab-height) + 2px);
     margin:0;width:196px;padding:6px;border-radius:12px;background:var(--desk);
     border:1px solid var(--desk-edge);box-shadow:0 6px 28px #0002;
 }
+#options {right:calc(var(--controls) + 4px)}
+#tab-menu {
+    width:220px;left:clamp(6px,var(--menu-x),calc(100% - 226px));
+    border-radius:10px;box-shadow:0 6px 24px var(--tile-shadow);app-region:no-drag;
+}
+#tab-menu button {display:flex;justify-content:flex-start;width:100%;padding:8px 12px}
+#tab-menu button:enabled:is(:hover,:focus-visible) {background:var(--chip);outline-offset:-2px}
+#tab-menu kbd {font:inherit;font-size:12px;color:var(--desk-sub);margin-left:auto}
 #options button {display:flex;width:100%;padding:10px 12px;gap:12px;justify-content:flex-start}
 #options button:hover {background:var(--chip)}
 #options small {margin-left:auto}
@@ -97,6 +114,10 @@
 /* New tab */
 .landing body {background:var(--desk)}
 .landing main {display:none}
+main:has(> #page > trading-home) {max-width:none;padding:0}
+main:has(> #page > trading-home) > header {display:none}
+trading-home {display:block;height:calc(100dvh - var(--tab-height));overflow:hidden}
+body:has(trading-home) > #toast {bottom:clamp(86px,13vh,116px)}
 #launchpad {
     --gutter:clamp(26px,4.55vw,108px);
     --gap:clamp(12px,1.02vw,22px);
@@ -120,7 +141,7 @@
 #launchpad #layout-settings {width:38px;height:38px;border-radius:6px}
 #layout-settings .icon {width:20px;height:20px}
 #launchpad #layout-settings:hover,#launchpad #mask-amounts:hover {background:var(--chip)}
-#summary, #tools {display:grid;grid-template-columns:repeat(var(--columns,5),minmax(0,1fr));gap:var(--gap)}
+#summary, #tools {position:relative;display:grid;grid-template-columns:repeat(var(--columns,5),minmax(0,1fr));gap:var(--gap)}
 #summary .stat, #tools .tool {
     position:relative;display:flex;flex-direction:column;min-width:0;overflow:hidden;
     border:1px solid var(--desk-edge);border-radius:13px;color:var(--desk-text);
@@ -128,7 +149,7 @@
 }
 #summary .stat {
     align-items:flex-start;justify-content:center;gap:4px;padding:clamp(12px,1.16vw,24px) clamp(14px,1.32vw,26px);
-    text-align:left;font-weight:400;container-type:inline-size;
+    cursor:pointer;text-align:left;font-weight:400;white-space:nowrap;container-type:inline-size;
 }
 #summary .stat:hover, #tools .tool:hover {
     background:var(--desk);border-color:color-mix(in srgb,var(--desk-sub) 55%,var(--desk-edge));
@@ -214,6 +235,48 @@
     .directory {padding-block:16px 12px}
     #launchpad {--item-h:clamp(124px,22vh,152px)}
     #tools .tool {gap:8px}
+}
+
+/* Home card drag. The indicators sit over the grid without changing its size. */
+#launchpad .is-held, #launchpad .is-held * {cursor:grabbing}
+#launchpad:has(.is-held) {overflow-anchor:none}
+.launch-drag {--band-height:clamp(60px,8.75vh,106px);position:absolute;inset:0;z-index:15;pointer-events:none}
+/* Allow the last menu divider to scroll clear of the bottom drop area. */
+#tools .launch-drag::after {content:"";position:absolute;top:100%;height:calc(var(--band-height) + 48px);width:1px}
+#launchpad .is-held .drag-source {opacity:.4;background:var(--chip);border-color:var(--desk-sub);box-shadow:none;outline:none}
+#launchpad .launch-drag .drag-copy {
+    position:fixed;left:0;top:0;z-index:1;opacity:.92;margin:0;pointer-events:none;transform-origin:0 0;
+    border-color:var(--desk-sub);box-shadow:0 9px 28px #0003;
+}
+.row-drop {
+    position:absolute;inset-inline:0;border-radius:clamp(14px,1.1vw,22px);
+    border:2px dashed var(--desk-sub);background:color-mix(in srgb,var(--desk-sub) 7%,transparent);
+}
+.drag-actions {
+    position:fixed;inset-inline:0;z-index:2;height:var(--band-height);
+    display:grid;grid-template-columns:1fr 1fr;
+    font-size:clamp(16px,1.22vw,21px);font-weight:600;letter-spacing:.02em;
+    color:color-mix(in srgb,var(--desk-text) 65%,var(--desk-sub));
+    text-shadow:0 1px 4px var(--desk);
+}
+#summary .drag-actions {top:var(--tab-height);--direction:to bottom}
+#tools .drag-actions {bottom:0;--direction:to top}
+.drag-actions [data-drop=delete] {--glow:var(--fall)}
+.drag-actions [data-drop=cancel] {--glow:var(--rise)}
+.drag-actions [data-drop] {
+    display:grid;place-items:center;position:relative;isolation:isolate;
+    background:linear-gradient(var(--direction),var(--desk) 14%,transparent);
+    backdrop-filter:blur(3px);
+}
+.drag-actions [data-drop]::before {
+    content:"";position:absolute;inset:0;z-index:-1;opacity:.5;
+    background:linear-gradient(var(--direction),var(--glow),color-mix(in srgb,var(--glow) 42%,transparent) 28%,
+        color-mix(in srgb,var(--glow) 12%,transparent) 64%,transparent);
+}
+.drag-actions [data-drop].is-target::before {background:linear-gradient(var(--direction),var(--glow),transparent)}
+@media (prefers-reduced-motion:no-preference) {
+    .drag-actions [data-drop] {transition:font-size .12s}
+    .drag-actions [data-drop].is-target {font-size:1.15em}
 }
 
 /* Tool catalog. Only the workspace dims, leaving the title bar in place. */

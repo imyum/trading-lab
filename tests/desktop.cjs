@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { _electron } = require("playwright-core");
 const { checkLayout } = require("./layout_ui.cjs");
+const { checkLauncherDrag } = require("./launcher_drag_ui.cjs");
 const { checkPreferences } = require("./appearance_ui.cjs");
 
 const cwd = path.resolve(__dirname, "..");
@@ -14,7 +15,7 @@ const tools = {
     home:"复盘总览", market:"行情回放", calendar:"交易日历", gallery:"截图复盘", diary:"心得日记",
     training:"决策训练", portrait:"个人画像", strategies:"策略研究", risk:"回撤与成本",
     compare:"分组对照", behavior:"交易习惯", lab:"规则实验", orders:"订单管理",
-    contracts:"合约管理", wallet:"钱包记录",
+    contracts:"合约管理", wallet:"钱包记录", homepage:"主页",
 };
 const defaults = ["home", "calendar", "risk", "orders"];
 const restoredTabs = [tools.orders, tools.diary, tools.calendar];
@@ -47,6 +48,11 @@ async function session(data, restart, verifyScroll=false) {
         const cards = el("#tools [data-tool]:visible");
         const toolKeys = items => items.evaluateAll(nodes => nodes.map(node => node.dataset.tool));
         const tabTitles = () => el("#tabs [role=tab]").allInnerTexts();
+        const tabMenu = el("#tab-menu");
+        const showTabMenu = async tab => {
+            await tab.click({button:"right"});
+            await tabMenu.waitFor();
+        };
         const drawer = el("#tool-drawer");
         const showDrawer = async () => {
             await el("#show-tools").click();
@@ -94,6 +100,7 @@ async function session(data, restart, verifyScroll=false) {
             step = "重启后恢复三个标签、顺序和选中的日记";
             assert.equal(await el("html.light").count(), 1);
             await active(tools.diary);
+            await key("Control+Shift+t");
             assert.deepEqual(await tabTitles(), restoredTabs);
             await el("#diary:not([inert])").waitFor();
             assert.equal(await el("#diary-title").inputValue(), "退出时保存测试");
@@ -128,7 +135,7 @@ async function session(data, restart, verifyScroll=false) {
             assert.deepEqual(errors, []);
             return;
         }
-        step = "首页默认概览和常用工具";
+        step = "新标签页默认概览和常用工具";
         await launchpad.waitFor();
         await active("新标签页");
         assert.deepEqual(await tabTitles(), ["新标签页"]);
@@ -138,6 +145,9 @@ async function session(data, restart, verifyScroll=false) {
         assert.deepEqual(await toolKeys(cards), defaults);
         assert.ok(await cards.evaluateAll(nodes => nodes.every(n => n.offsetTop === nodes[0].offsetTop)), "四个默认入口同一行");
         await shot("dark");
+        step = "新标签页拖放、分行、移出和取消";
+        await checkLauncherDrag(page, shot);
+        step = "新标签页设置";
         await el("#layout-settings").click();
         await el("#layout-dialog[open]").waitFor();
         await el("#layout-dialog").evaluate(d=>Promise.all(d.getAnimations().map(a=>a.finished)));
@@ -147,7 +157,7 @@ async function session(data, restart, verifyScroll=false) {
         step = "抽屉分组和打开新标签";
         await showDrawer();
         assert.deepEqual((await drawer.locator("h3").allInnerTexts()).map(t=>t.trim().replace("交易管理","管理")),
-            ["复盘","训练","分析","管理"]);
+            ["复盘","训练","分析","管理","工作台"]);
         assert.deepEqual(await toolKeys(drawer.locator("[data-tool]")), Object.keys(tools));
         await key("Escape");
         await drawer.waitFor({state:"hidden"});
@@ -160,6 +170,16 @@ async function session(data, restart, verifyScroll=false) {
         await showDrawer();
         await drawer.locator('[data-tool="orders"]').click({modifiers:["Control"]});
         await drawer.waitFor({state:"hidden"});
+        await active(tools.orders);
+        assert.deepEqual(await tabTitles(), ["新标签页", tools.orders]);
+        step = "深色标签菜单和撤销关闭";
+        await showTabMenu(el("#tabs [role=tab]").first());
+        await active(tools.orders);
+        await shot("tab-menu-dark");
+        await tabMenu.locator('[data-close="right"]').click();
+        await active("新标签页");
+        assert.deepEqual(await tabTitles(), ["新标签页"]);
+        await key("Control+Shift+t");
         await active(tools.orders);
         assert.deepEqual(await tabTitles(), ["新标签页", tools.orders]);
         await addOrder();
@@ -175,6 +195,65 @@ async function session(data, restart, verifyScroll=false) {
         await el('#tools [data-tool="wallet"]').waitFor();
         assert.equal(await cards.count(), 1);
         assert.equal(await cards.first().getAttribute("data-tool"), "wallet");
+
+        step = "左上角打开本机主页，复用标签并保留原搜索";
+        const brand = el("#brand-home"), homepage = el("#page trading-home");
+        const localURL = page.url(), localOrigin = new URL(localURL).origin;
+        const extraRequests = [];
+        const trackFeed = request => {
+            const {origin,pathname,protocol} = new URL(request.url());
+            if (/^https?:$/.test(protocol) && (origin!==localOrigin || /\/splash-(market|cache)$/.test(pathname)))
+                extraRequests.push(pathname.split("/").pop());
+        };
+        page.on("request", trackFeed);
+        const enterLab = async name => {
+            const field = homepage.locator('canvas#field[data-bars="60"]');
+            await field.waitFor();
+            const skip = homepage.locator("#skip");
+            if (await skip.isVisible()) await skip.click();
+            await homepage.locator('#field:not([data-market="transition"])').waitFor();
+            assert.match(await field.getAttribute("data-market"), /^(sample|cache|live)$/);
+            assert.match(await homepage.locator("#feed-label").textContent(), /1H\s*×\s*60.*EMA20/s);
+            await homepage.locator("#app").evaluate(app=>Promise.allSettled(app.getAnimations({subtree:true})
+                .filter(a=>a instanceof CSSTransition).map(a=>a.finished)));
+            await shot(name);
+            await homepage.locator("#enter").click();
+            await launchpad.waitFor();
+            await homepage.waitFor({state:"detached"});
+            assert.equal(page.url(), localURL);
+        };
+        assert.equal(await brand.getAttribute("title"), "Trading Lab 主页");
+        assert.equal(await brand.getAttribute("aria-label"), "Trading Lab 主页");
+        await brand.click();
+        await active(tools.homepage);
+        await homepage.locator("canvas#field").waitFor();
+        assert.equal(await homepage.locator(".letter").count(), 10);
+        assert.deepEqual(await tabTitles(), ["新标签页",tools.homepage]);
+        assert.equal(await el("#tabs [role=tab][aria-selected=true] :is(i,img,svg)").count(), 0);
+        assert.ok(await el('#tabs [aria-label="关闭主页"]').isVisible());
+        const motion = homepage.locator("#motion");
+        if (await motion.getAttribute("aria-pressed")==="false") await motion.click();
+        await homepage.locator("#replay").click();
+        assert.ok(await homepage.locator("#enter").isDisabled());
+        await enterLab("homepage-dark");
+        assert.equal(await el("#tool-search").inputValue(), "钱包");
+        await brand.click();
+        await active(tools.homepage);
+        assert.deepEqual(await tabTitles(), ["新标签页",tools.homepage]);
+        await homepage.locator("#motion").click();
+        const letter = homepage.locator(".letter").nth(1);
+        await homepage.locator("#app.ready").waitFor();
+        await letter.click();
+        await brand.hover();
+        assert.equal(await homepage.locator("#meaning").textContent(),"RECORD");
+        await key("Escape");
+        assert.equal(await homepage.locator("#meaning").textContent(),"PRICE / STUDY");
+        await key("Control+w");
+        await launchpad.waitFor();
+        page.off("request", trackFeed);
+        assert.deepEqual(extraRequests, [], "本机主页应共用开屏行情，不重复请求或访问外站");
+        await el("#tool-search").fill("主页");
+        assert.deepEqual(await toolKeys(cards), ["homepage"]);
         await el("#tool-search").clear();
         await el('#tools [data-tool="home"]').waitFor();
         assert.deepEqual(await toolKeys(cards), defaults);
@@ -211,11 +290,12 @@ async function session(data, restart, verifyScroll=false) {
             await openTool(id);
             await launchpad.waitFor({state:"hidden"});
             assert.equal(await el("aside,#rail-toggle,#copy-label").count(), 0);
-            await el("main header h1").filter({hasText:title}).waitFor();
+            if (id === "homepage") await homepage.locator("canvas#field").waitFor();
+            else await el("main header h1").filter({hasText:title}).waitFor();
             if (id === "diary") await el("#diary:not([inert])").waitFor();
             await el("#page").filter({hasNotText:"正在整理本地记录"}).waitFor();
             assert.doesNotMatch(await el("#page").innerText(), /无法打开研究档案|本地读取失败/);
-            assert.ok(await el("main").evaluate(main => main.scrollWidth <= main.clientWidth+1), title+" 内容不应横向溢出");
+            assert.ok(await el("body > main").evaluate(main => main.scrollWidth <= main.clientWidth+1), title+" 内容不应横向溢出");
             if (id === "market") {
                 const tab = el(".desk-tab[data-selected=true]");
                 const size = await tab.boundingBox();
@@ -255,6 +335,11 @@ async function session(data, restart, verifyScroll=false) {
         assert.deepEqual(await toolKeys(cards), defaults);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await shot("narrow");
+        step = "窄窗从抽屉进入主页，再在当前标签打开工作台";
+        await openTool("homepage");
+        assert.deepEqual(await tabTitles(), [tools.homepage]);
+        await enterLab("homepage-narrow");
+        assert.deepEqual(await tabTitles(), ["新标签页"]);
         step = "窄窗编辑概览与菜单";
         await checkLayout(page, shot, false);
         step = "窄窗订单弹窗";
@@ -272,17 +357,70 @@ async function session(data, restart, verifyScroll=false) {
         await shot("order");
         await key("Escape");
         await el("#panel").waitFor({state:"hidden"});
-        step = "退出前保留三个标签和未写完的日记";
+        step = "窄窗复用订单标签，并拖到标签栏最右侧";
+        const strip = el("#tabs"), tabs = strip.locator("[role=tab]");
+        for (let i=0; i<9; i++) await key("Control+t");
+        await tabs.nth(9).waitFor();
+        assert.ok(await strip.evaluate(n=>n.scrollLeft>0));
+        await openTool("orders");
+        assert.deepEqual(await tabTitles(), [tools.orders,...Array(9).fill("新标签页")]);
+        await tabs.first().hover();
+        const bar = await strip.boundingBox();
+        await page.mouse.down();
+        await page.mouse.move(bar.x+bar.width-5,bar.y+bar.height/2,{steps:8});
+        await page.waitForFunction(()=>{
+            const n = document.querySelector("#tabs");
+            return n.scrollLeft>0 && n.scrollLeft+n.clientWidth>=n.scrollWidth-1;
+        });
+        await page.mouse.up();
+        assert.deepEqual(await tabTitles(), [...Array(9).fill("新标签页"),tools.orders]);
+        await showTabMenu(tabs.last());
+        assert.ok(await tabMenu.evaluate(menu=>{
+            const box=menu.getBoundingClientRect();
+            return box.left>=0 && box.right<=innerWidth && box.top>=40;
+        }));
+        assert.ok(await tabMenu.locator('[data-close="right"]').isDisabled());
+        await shot("tab-menu-light");
+        await key("Escape");
+        await tabMenu.waitFor({state:"hidden"});
+        await key("Control+Tab");
+        for (let i=0; i<9; i++) await key("Control+w");
+        await active(tools.orders);
+        assert.deepEqual(await tabTitles(), [tools.orders]);
+
+        step = "批量关闭先保存日记，重新打开时恢复标签顺序";
+        await key("Control+t");
+        await openTool("calendar");
         await key("Control+t");
         await openTool("diary");
         await el("#diary:not([inert])").waitFor();
-        await key("Control+t");
-        await openTool("calendar");
-        await key("Control+Shift+Tab");
-        await active(tools.diary);
+        await el("#diary-title").fill("右键关闭时保存测试");
+        await showTabMenu(tabs.first());
+        await tabMenu.locator('[data-close="others"]').click();
+        await active(tools.orders);
+        assert.deepEqual(await tabTitles(), [tools.orders]);
+        await key("Control+Shift+t");
+        await active(tools.calendar);
+        await key("Control+Shift+t");
         await el("#diary:not([inert])").waitFor();
-        assert.deepEqual(await tabTitles(), restoredTabs);
+        assert.deepEqual(await tabTitles(), [tools.orders,tools.calendar,tools.diary]);
+        assert.equal(await el("#diary-title").inputValue(),"右键关闭时保存测试");
+        step = "拖动日记标签后保存顺序、当前页和未写完的日记";
         await el("#diary-title").fill("退出时保存测试");
+        await tabs.last().hover();
+        const middle = await tabs.nth(1).boundingBox();
+        await page.mouse.down();
+        await page.mouse.move(middle.x+middle.width/2,middle.y+middle.height/2,{steps:8});
+        await strip.evaluate(n=>Promise.allSettled(n.getAnimations({subtree:true}).map(a=>a.finished)));
+        await shot("tab-drag");
+        await page.mouse.up();
+        await active(tools.diary);
+        assert.deepEqual(await tabTitles(), restoredTabs);
+        assert.equal(await el("#diary-title").inputValue(),"退出时保存测试");
+        await page.waitForFunction(async () => {
+            const state = await window.tradingLab.readSession();
+            return state?.active===1 && state.tabs.map(t=>t.key).join()==="orders,diary,calendar";
+        });
         assert.deepEqual(errors, []);
     } catch (error) {
         console.error("冒烟测试失败", step, ...errors);
@@ -306,7 +444,7 @@ async function main() {
         assert.equal(JSON.parse(fs.readFileSync(path.join(diary,note),"utf8")).title,"退出时保存测试");
         await session(data, true);
         await session(data, true, true);
-        console.log("Electron 冒烟测试通过，已验证开屏、主题、28 张概览、排序、15 个入口、窄窗、运行中保存、退出保存与两次重启恢复。");
+        console.log("Electron 冒烟测试通过，已验证开屏、主题、28 张概览、16 个入口、本机主页、标签复用、窄窗拖动排序、运行中保存、退出保存与两次重启恢复。");
     } finally {
         fs.rmSync(root, {recursive:true, force:true, maxRetries:3});
     }

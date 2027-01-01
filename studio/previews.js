@@ -27,6 +27,12 @@ window.menuPreview = (() => {
         });
     }
 
+    function homepage() {
+        return line("M32 14H12V34 M268 154H288V134",ink,2) +
+            candles([120,94,101,86,97,81,73,91,107,89,94,77,65,72,56,44,57,39],22,16) +
+            '<image href="brand.svg" x="27" y="28" width="30" height="30"/>' +
+            text(66,48,"TRADING LAB",15);
+    }
     function home() {
         const ys=[128,121,122,111,113,104,82,91,78,74,96,102,96,110,98,90,94,68,61,67,76,64,63,54,63,60,46,37,50,56,40,34,39,22,30,23,27,18,11];
         const d=points(ys,-3,8);
@@ -152,7 +158,7 @@ window.menuPreview = (() => {
             return arc + dot(199,40+29*i,4,c) + text(211,44+29*i,label,12) + text(280,44+29*i,percent+"%",12,ink,"end");
         }) + text(81,89,"100%",15,ink,"middle");
     }
-    const scenes={home,market,calendar,gallery,diary,training,portrait,strategies,risk,compare,behavior,lab,orders,contracts,wallet};
+    const scenes={home,market,calendar,gallery,diary,training,portrait,strategies,risk,compare,behavior,lab,orders,contracts,wallet,homepage};
     return key => Object.hasOwn(scenes,key)
         ? `<svg aria-hidden="true" viewBox="0 0 300 168" preserveAspectRatio="xMidYMid slice" fill="none" font-family="Segoe UI, sans-serif" font-weight="600" stroke-linecap="round" stroke-linejoin="round">${scenes[key]()}</svg>`
         : "";

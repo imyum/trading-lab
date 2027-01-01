@@ -6,38 +6,35 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 // Load the two classic scripts together as in index.html. Only the DOM and
-// presentation helpers are doubles. Analytics and drill-downs run unchanged.
+// presentation helpers are doubles. Analytics run unchanged.
 const source = ["analytics.js","overview.js"].map(name=>
     fs.readFileSync(path.join(__dirname,"../studio",name),"utf8")).join("\n");
 function overview(all=[], masked=false, selected) {
     const summary = {};
     const fmt = v=>v==null ? "—" : v.toFixed(2);
     const context = {
-        $:()=>summary, all, filters:{symbol:"X"}, list:(title,rows)=>rows.map(x=>x.id).join(),
+        $:()=>summary, all,
         db:{wallet:{balance:"326.45",risk:"5",tier:1,previousCloses:{"2026-01-01":300}}},
         fmt, sign:fmt, pct:v=>v==null ? "—" : fmt(v*100)+"%", duration:fmt, tierName:String,
         money:()=>"USDT", color:()=>"", spark:()=>"<svg/>"
     };
     const {overviewMetrics,renderOverview} = vm.runInNewContext(source+"\n({overviewMetrics,renderOverview})",context);
     const ids = selected ?? Object.keys(overviewMetrics);
-    renderOverview(ids,masked,key=>key);
+    renderOverview(ids,masked);
     return {
         html:summary.innerHTML,
-        card:id=>summary.innerHTML.split('data-metric="'+id+'"')[1].split("</button>")[0],
-        click:metric=>summary.onclick({target:{closest:()=>({dataset:{metric}})}})
+        summary,
+        card:id=>summary.innerHTML.split('data-metric="'+id+'"')[1].split("</div>")[0]
     };
 }
 
 test("Every card handles an empty journal, with independent wallet values",()=>{
-    const {html,card,click} = overview();
+    const {html,card} = overview();
     assert.doesNotMatch(html,/null|NaN|undefined|Infinity/);
     assert.match(card("winRate"),/暂无平仓记录/);
     assert.match(card("wallet"),/326.45/);
     assert.match(card("sharpe"),/—/);
     assert.match(card("drawdown"),/—/);
-    assert.equal(click("netR"),"home");
-    assert.equal(click("drawdown"),"risk");
-    assert.equal(click("wallet"),"wallet");
 });
 
 const trades = [2,-1,-1,1,4].map((r,i)=>({
@@ -45,8 +42,17 @@ const trades = [2,-1,-1,1,4].map((r,i)=>({
     direction:i%2?"做空":"做多", end:i===4?null:i, close:i===4?"":"2026-01-01",
     exc:i===1?{match:true,minutes:12,mfe:1.5,mae:1.3}:{}
 })).reverse();
+test("All overview cards are display-only whether amounts are visible or hidden",()=>{
+    for (const masked of [false,true]) {
+        const {html,summary} = overview(trades,masked);
+        assert.equal(html.match(/<div class="stat" data-metric=/g).length,28);
+        assert.doesNotMatch(html,/<button|<a\b|data-destination|tabindex|role="button"|onclick|onkeydown/);
+        assert.equal(summary.onclick,undefined);
+        assert.equal(summary.onkeydown,undefined);
+    }
+});
 test("Cards use all valid trades, settled curves and matched minutes for their respective metrics",()=>{
-    const {card,click} = overview([...trades,{valid:false}]);
+    const {card} = overview([...trades,{valid:false}]);
     assert.match(card("netR"),/5.00 R/);
     assert.match(card("netR"),/净收益 25\.00 USDT/);
     assert.match(card("winRate"),/60.00%/);
@@ -59,10 +65,10 @@ test("Cards use all valid trades, settled curves and matched minutes for their r
     assert.match(card("currentDrawdown"),/1.00 R/);
     assert.match(card("holding"),/12.00/);
     assert.match(card("avgMfe"),/1.50 R/);
-    assert.equal(click("holding"),"t1");
-    assert.equal(click("winRate"),"t4,t3,t0");
-    assert.equal(click("lossStreak"),"t1,t2");
-    assert.equal(click("shortWinRate"),"t3,t1");
+    assert.match(card("lossStreak"),/2 笔/);
+    assert.match(card("lossStreak"),/区间净 R -2\.00/);
+    assert.match(card("shortWinRate"),/50\.00%/);
+    assert.match(card("shortWinRate"),/1 盈 · 1 亏 · 0 平/);
 });
 test("Metric order follows preferences, and masking excludes amounts and charts from markup",()=>{
     const {html} = overview(trades,true,["wallet","winRate","netR"]);

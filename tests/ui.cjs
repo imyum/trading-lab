@@ -1,6 +1,7 @@
 const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
 const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
+const {checkTabs}=require("./tabs_ui.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -120,7 +121,7 @@ const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench
         const firstSnapshot=p.waitForResponse("**/snapshot",{timeout:12000});
         resume();
         assert.ok((await firstSnapshot).ok());
-        await el('#summary [data-destination="wins"]').filter({hasText:"暂无平仓记录"}).waitFor();
+        await el('#summary [data-metric="winRate"]').filter({hasText:"暂无平仓记录"}).waitFor();
         await nav("复盘总览");
         await el("#page").filter({hasText:"暂无有效交易"}).waitFor();
         assert.equal(await el("#splash").count(),0);
@@ -225,6 +226,7 @@ const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench
         await checkTabHover();
         await firstTab.locator("[role=tab]").press("ArrowRight");
         await el("#launchpad").waitFor();
+        await checkTabs(p);
         await el("#tabs .close-tab").last().click();
         await el(".home-summary").waitFor();
         assert.equal(await el("#tabs [role=tab]").count(),1);

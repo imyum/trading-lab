@@ -1,19 +1,17 @@
 "use strict";
 
-// The server checks freshness before contacting the exchange. Keep this timer
-// outside the dialog's closure so the SVG can be released on entry.
-const readSplashMarket=(()=>{
-    async function read(path,signal=AbortSignal.timeout(4850)){
-        try{
-            const response=await fetch(path,{cache:"no-store",signal});
-            if(response.ok)return await response.json();
-        }catch{/* Quotes are optional. Entry never waits for a refresh. */}
-    }
-    const refresh=()=>read("splash-market");
-    document.addEventListener("splash-market-changed",refresh);
-    setInterval(refresh,60*60*1000);
-    return read;
-})();
+async function readSplashMarket(path,signal){
+    try{
+        const response=await fetch(path,{cache:"no-store",signal});
+        if(response.ok)return await response.json();
+    }catch{/* Quotes are optional. Entry never waits for a refresh. */}
+}
+
+// Only the shared feed owns the request. Leaving either view just unsubscribes it.
+const splashMarket=splashChart.createMarket(readSplashMarket);
+document.addEventListener("splash-market-changed",()=>splashMarket.refresh({reset:true}));
+setInterval(()=>splashMarket.refresh(),60*60*1000);
+splashMarket.refresh();
 
 // Only an explicit theme change replays the introduction.
 (()=>{
@@ -23,7 +21,7 @@ const readSplashMarket=(()=>{
     const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
     const root=document.documentElement;
 
-    const sample=splashChart.sample(),mid=Math.floor(sample.length/2);
+    const sample=splashMarket.sample,mid=Math.floor(sample.length/2);
     const width=7,x=i=>420+(i-mid)*12.8;
     const bodyHeight=c=>Math.max(1.5,Math.abs(c.open-c.close));
     const bars=sample.map(()=>`<g class="candle">
@@ -88,7 +86,7 @@ const readSplashMarket=(()=>{
     async function enter(){
         if(closing)return;
         closing=true;
-        request.abort();
+        subscription.abort();
         cancelAnimationFrame(frame);
         countdown?.pause();
         try{
@@ -202,7 +200,7 @@ const readSplashMarket=(()=>{
     }
 
     // Never hold up the introduction or auto-entry for a slow or unavailable feed.
-    const request=new AbortController();
+    const subscription=new AbortController();
     let target,frame,started=performance.now();
     function showMarket(){
         if(!target||closing||changing)return;
@@ -224,11 +222,11 @@ const readSplashMarket=(()=>{
         }
         frame=requestAnimationFrame(tick);
     }
-    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(4850)]);
-    splashChart.load(path=>readSplashMarket(path,signal),(chart,source)=>{
+    splashMarket.subscribe((chart,source)=>{
+        if(chart===current&&!target)return;
         target={chart,source};
         showMarket();
-    });
+    },subscription.signal);
 
     // Reuse the same candles, quote and letter positions when comparing themes.
     const intro=art.getAnimations({subtree:true});

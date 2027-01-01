@@ -39,6 +39,105 @@ function restoreTab(saved, destinations, sortable) {
     };
 }
 
+// Keep the Vue nodes and saved session in their original order until drop.
+// Tabs share one width, so the untransformed distance between two titles
+// gives us a stable slot size even while neighbors slide out of the way.
+function bindTabDrag(list, drop) {
+    let cancel, suppressClick = false;
+    list.addEventListener("click",event=>{
+        if (!suppressClick || !event.detail) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    },true);
+    list.addEventListener("pointerdown",start=>{
+        if (cancel || !start.isPrimary || start.button!==0) return;
+        suppressClick = false;
+        const button = start.target.closest("[role=tab]");
+        if (!button || list.children.length<2) return;
+        const nodes = [...list.children], source = button.parentElement;
+        const from = nodes.indexOf(source), id = start.pointerId;
+        const pitch = nodes[1].getBoundingClientRect().left - nodes[0].getBoundingClientRect().left;
+        const initialScroll = list.scrollLeft;
+        const controller = new AbortController(), opts = {signal:controller.signal};
+        let x = start.clientX, to = from, frame, dragging = false;
+        button.setPointerCapture(id);
+
+        function preview() {
+            const dx = Math.max(-from*pitch, Math.min((nodes.length-1-from)*pitch,
+                x-start.clientX+list.scrollLeft-initialScroll));
+            source.style.transform = "translateX("+dx+"px)";
+            const next = from+Math.round(dx/pitch);
+            if (next===to) return;
+            to = next;
+            nodes.forEach((node,i)=>{
+                if (i===from) return;
+                const shift = i>from && i<=to ? -pitch : i<from && i>=to ? pitch : 0;
+                node.style.transform = shift ? "translateX("+shift+"px)" : "";
+            });
+        }
+        function track() {
+            frame = null;
+            const {left,right} = list.getBoundingClientRect();
+            const scroll = list.scrollLeft;
+            if (x<left+28) list.scrollLeft -= 12;
+            else if (x>right-28) list.scrollLeft += 12;
+            preview();
+            if (list.scrollLeft!==scroll) frame = requestAnimationFrame(track);
+        }
+        function move(event) {
+            if (event.pointerId!==id) return;
+            if (!(event.buttons & 1)) return finish(event);
+            x = event.clientX;
+            if (!dragging) {
+                if (Math.abs(x-start.clientX)<6) return;
+                dragging = true;
+                list.classList.add("sorting");
+                source.classList.add("moving-tab");
+            }
+            if (!frame) track();
+        }
+        function finish(event) {
+            if (event?.pointerId!=null && event.pointerId!==id) return;
+            const released = event?.type==="pointerup";
+            suppressClick = dragging || !released;
+            // Capture also sends a vertical release outside the tab back to
+            // its button. Only a release on the title counts as a click.
+            if (!suppressClick) {
+                const hit = document.elementFromPoint(event.clientX,event.clientY);
+                suppressClick = !button.contains(hit);
+            }
+            cancel = null;
+            controller.abort();
+            cancelAnimationFrame(frame);
+            if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+            if (!dragging) return;
+            if (released) {
+                x = event.clientX;
+                preview();
+            }
+            list.classList.remove("sorting");
+            source.classList.remove("moving-tab");
+            for (const node of nodes) node.style.transform = "";
+            if (released) drop(from,to);
+            else list.scrollLeft = initialScroll;
+        }
+        cancel = finish;
+        button.addEventListener("pointermove",move,opts);
+        button.addEventListener("pointerup",finish,opts);
+        button.addEventListener("pointercancel",finish,opts);
+        button.addEventListener("lostpointercapture",finish,opts);
+        list.addEventListener("scroll",()=>{ if (dragging) preview(); },opts);
+        window.addEventListener("blur",finish,opts);
+        window.addEventListener("resize",finish,opts);
+        window.addEventListener("keydown",event=>{
+            if (event.key==="Escape" || event.key==="Tab" || event.key.startsWith("Arrow") || event.ctrlKey)
+                finish(event);
+            else if (event.key==="Enter" || event.key===" ") event.preventDefault();
+        },{...opts,capture:true});
+    });
+    return ()=>cancel?.();
+}
+
 function createDesktop(bridge, saved) {
     const root = document.documentElement;
     root.classList.add("desktop");
@@ -87,6 +186,8 @@ function createDesktop(bridge, saved) {
     const makeTab = state => ({id:++nextId, ...restoreTab(state, nav, columns)});
     const blank = () => makeTab();
     const tabs = Array.isArray(saved?.tabs) && saved.tabs.length ? saved.tabs.map(makeTab) : [blank()];
+    // Keep closed pages local to this window. Only open tabs belong in the journal.
+    const closed = [];
     let active = Number.isInteger(saved?.active) && tabs[saved.active] || tabs[0];
     let switching = false, loaded = false, layout = saved?.layout;
     let previous, pending = Promise.resolve(true), timer;
@@ -134,22 +235,87 @@ function createDesktop(bridge, saved) {
         $("#tool-search").addEventListener("input", later);
     }
     const tablist = $("#tabs");
-    const home = createLauncher(() => active, key => go(key), key => select({...blank(), key}),
+    // On Windows, middle-button autoscroll consumes auxclick on long pages.
+    tablist.addEventListener("mousedown",event=>{
+        if (event.button===1 && event.target.closest(".desk-tab")) event.preventDefault();
+    });
+    const openNew = key => select(makeTab({key}));
+    function openTool(key, open = go) {
+        const existing = tabs.find(tab => tab.key===key);
+        return existing ? select(existing) : open(key);
+    }
+    const home = createLauncher(() => active, openTool, openNew,
         layout, next => { layout = next; flush(); });
-    const caption = tab => nav[tab.key] || "新标签页";
+    const cancelTabDrag = bindTabDrag(tablist, async (from,to) => {
+        const tab = tabs[from];
+        await select(tab, () => {
+            tabs.splice(from,1);
+            tabs.splice(to,0,tab);
+        });
+        if (active===tab) tablist.querySelector('[aria-selected=true]').focus({preventScroll:true});
+    });
+    const caption = tab => tab.key==="homepage" ? "主页" : nav[tab.key] || "新标签页";
+
+    const menu = $("#tab-menu");
+    let menuTab, menuButton;
+    function dismissMenu() {
+        if (menuTab) menu.hidePopover();
+    }
+    function showMenu(event,tab) {
+        event.preventDefault();
+        if (switching || !db || tablist.classList.contains("sorting")) return;
+        dismissMenu();
+        menuTab = tab;
+        menuButton = event.currentTarget.querySelector("[role=tab]");
+        menuButton.setAttribute("aria-expanded","true");
+        menu.querySelector('[data-close="others"]').disabled = tabs.length===1;
+        menu.querySelector('[data-close="right"]').disabled = tab===tabs.at(-1);
+        menu.style.setProperty("--menu-x",(event.clientX || menuButton.getBoundingClientRect().left)+"px");
+        menu.showPopover();
+        menu.firstElementChild.focus({preventScroll:true});
+    }
+    menu.onbeforetoggle = event => {
+        if (event.newState==="closed") {
+            menuButton.removeAttribute("aria-expanded");
+            menuTab = menuButton = null;
+        }
+    };
+    menu.onclick = event => {
+        const item = event.target.closest("button:enabled");
+        if (!item || !menuTab) return;
+        const tab = menuTab;
+        dismissMenu();
+        close(tab,item.dataset.close);
+    };
+    menu.onkeydown = event => {
+        // Enter must activate the menu item without submitting a training answer.
+        event.stopPropagation();
+        if (event.key==="Tab") return dismissMenu();
+        if (!["ArrowDown","ArrowUp","Home","End"].includes(event.key)) return;
+        event.preventDefault();
+        const items = [...menu.querySelectorAll("button:enabled")];
+        const i = items.indexOf(document.activeElement);
+        const next = event.key==="Home" ? 0 : event.key==="End" ? items.length-1
+            : (i + (event.key==="ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[next].focus();
+    };
+    window.addEventListener("blur",dismissMenu);
+    window.addEventListener("resize",dismissMenu);
+    tablist.addEventListener("scroll",dismissMenu);
 
     // A keyed Vue component keeps the button and its keyboard focus on redraw.
     const {h, render:mount} = Vue;
     const Tab = ({tab, selected, title}) => h("div", {
         class:"desk-tab", "data-selected":String(selected),
+        onContextmenu:event => showMenu(event,tab),
         onAuxclick(event) { if (event.button===1) close(tab); }
     }, [
         h("button", {
-            role:"tab", title, "aria-selected":String(selected), tabindex:selected?0:-1,
+            role:"tab", title, "aria-selected":String(selected), "aria-haspopup":"menu", tabindex:selected?0:-1,
             "aria-controls":tab.key==="new"?"launchpad":"page",
             onClick:() => select(tab)
         }, [
-            tab.key==="new" ? null : h("i", {"aria-hidden":"true", innerHTML:icon(tab.key)}),
+            tab.key==="new" || tab.key==="homepage" ? null : h("i", {"aria-hidden":"true", innerHTML:icon(tab.key)}),
             h("span", title)
         ]),
         h("button", {
@@ -158,6 +324,8 @@ function createDesktop(bridge, saved) {
         })
     ]);
     function paintTabs() {
+        dismissMenu();
+        cancelTabDrag();
         mount(h(Vue.Fragment, tabs.map(tab => h(Tab, {
             key:tab.id, tab, selected:tab===active, title:caption(tab)
         }))), tablist);
@@ -182,14 +350,23 @@ function createDesktop(bridge, saved) {
         return landing;
     }
 
-    async function select(next, removed) {
-        if (switching || !db || active===next || document.querySelector("dialog[open]")) return;
+    // Commit a reorder, close or reopen only after the active page can leave.
+    // A background-only change must never remount an editor or ask to discard it.
+    async function select(next, change) {
+        if (switching || !db || document.querySelector("dialog[open]")) return;
+        if (active===next) {
+            if (change) {
+                change();
+                paintTabs();
+            }
+            return;
+        }
         switching = true;
         try {
             options.hidePopover();
             const ok = await go(next.key, () => {
                 capture();
-                if (removed) tabs.splice(tabs.indexOf(removed), 1);
+                change?.();
                 if (!tabs.includes(next)) tabs.push(next);
                 activate(next);
             });
@@ -199,12 +376,32 @@ function createDesktop(bridge, saved) {
             }
         } finally { switching = false; }
     }
-    function close(tab) {
-        if (switching) return;
+    function close(tab, mode="current") {
         const i = tabs.indexOf(tab);
-        if (active===tab) return select(tabs[i+1] || tabs[i-1] || blank(), tab);
-        tabs.splice(i,1);
-        paintTabs();
+        if (i<0 || switching) return;
+        const remove = new Set(mode==="right" ? tabs.slice(i+1)
+            : mode==="others" ? tabs.filter(item=>item!==tab) : [tab]);
+        if (!remove.size) return;
+        const placeholder = remove.size===tabs.length ? blank() : null;
+        const next = !remove.has(active) ? active : mode==="current" ? tabs[i+1] || tabs[i-1] || placeholder : tab;
+        return select(next, () => {
+            // Descending removal preserves the original indices for successive undos.
+            for (let index=tabs.length-1; index>=0; index--) {
+                if (!remove.has(tabs[index])) continue;
+                closed.push({tab:tabs[index],index,placeholder});
+                tabs.splice(index,1);
+            }
+        });
+    }
+    function reopen() {
+        const entry = closed.at(-1);
+        if (!entry) return;
+        return select(entry.tab, () => {
+            closed.pop();
+            if (tabs.length===1 && active===entry.placeholder && active.key==="new" && !active.query)
+                tabs.pop();
+            tabs.splice(entry.index,0,entry.tab);
+        });
     }
     tablist.onwheel = event => {
         if (!event.deltaY || tablist.scrollWidth<=tablist.clientWidth) return;
@@ -222,9 +419,7 @@ function createDesktop(bridge, saved) {
         tablist.querySelector('[aria-selected=true]').focus();
     };
     $("#new-tab").onclick = () => select(blank());
-    $("#brand-home").onclick = () => {
-        if (db && view!=="new") go("new");
-    };
+    $("#brand-home").onclick = () => openTool("homepage", openNew);
     document.addEventListener("keydown", async event => {
         if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
         const key = event.key.toLowerCase();
@@ -232,8 +427,10 @@ function createDesktop(bridge, saved) {
         event.preventDefault();
         if (event.repeat && key!=="tab") return;
         if (!db || document.querySelector("dialog[open]")) return;
-        if (key==="t") await select(blank());
-        if (key==="w") close(active);
+        const target = menuTab || active;
+        dismissMenu();
+        if (key==="t") return event.shiftKey ? reopen() : select(blank());
+        if (key==="w") close(target);
         if (key==="tab") await cycle(event.shiftKey ? -1 : 1);
         if (key==="k") {
             if (view!=="new") await select(blank());
@@ -241,7 +438,7 @@ function createDesktop(bridge, saved) {
         }
     }, true);
     paintTabs();
-    return {render, showHome:home, ready, flush};
+    return {render, showHome:home, enterLab:() => openTool("new"), ready, flush};
 }
 
 if (typeof module!=="undefined") module.exports = {restoreTab};

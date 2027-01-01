@@ -178,6 +178,13 @@ function draw(){
     checkSearch();
     const days=valid.map(x=>x.day).filter(Boolean).sort();
     if(desktopTabs.render(view)){desktopTabs.showHome();return;}
+    if(view==="homepage"){
+        $("main > header").replaceChildren();
+        const home=page.querySelector("trading-home");
+        if(home)home.updateFeedLabel?.();
+        else page.replaceChildren(document.createElement("trading-home"));
+        return;
+    }
     if(ResearchUI.handles(view)){ResearchUI.mount(view);return;}
     if(view==="diary"){DiaryUI.show();return;}
     if(view==="contracts"){contractPage();return;}

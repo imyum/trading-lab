@@ -14,7 +14,7 @@ async function reloadWorkbench(page){
 // Stay in this tab so that switching tools also exercises shared filters and drafts.
 async function openTool(page,name){
     const home=page.locator("#launchpad");
-    if(!await home.isVisible())await page.locator("#brand-home").click();
+    if(!await home.isVisible())await page.evaluate(()=>go("new"));
     await home.locator("#show-tools").click();
     await page.locator("#tool-drawer [data-tool]").filter({hasText:name}).click();
     await page.locator("#tool-drawer").waitFor({state:"hidden"});

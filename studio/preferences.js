@@ -1,5 +1,7 @@
 "use strict";
 
+const defaultSplashMarket = {provider:"OKX", symbol:"BTC-USDT-SWAP"};
+
 // Keep all panes mounted. Edits belong to this dialog until Save.
 async function settings() {
     const bridge = window.tradingLab;
@@ -9,7 +11,7 @@ async function settings() {
     const symbols = uniq([...codes.map(code=>code+"USDT.P"), trade.default_symbol]);
     const colors = {riseColor:"#00bcd4", fallColor:"#f23645"};
     const source = {
-        provider:"OKX", defaultSymbol:"BTC-USDT-SWAP",
+        provider:defaultSplashMarket.provider, defaultSymbol:defaultSplashMarket.symbol,
         choices:codes.map(code=>code+"-USDT-SWAP")
     };
     const symbol = prefs.splashMarket?.provider===source.provider ? prefs.splashMarket.symbol : source.defaultSymbol;
@@ -146,8 +148,6 @@ async function settings() {
                 for (const key of Object.keys(look)) db.preferences[key] = saved[key];
                 applyAppearance(db.preferences);
             }
-            if (changedLook && look.splashMarket.symbol!==symbol)
-                document.dispatchEvent(new Event("splash-market-changed"));
         } catch (e) {
             if (changedUpdates) await bridge.setAutomatic(updates.automatic).catch(()=>{});
             error.textContent = e.message;
@@ -158,6 +158,9 @@ async function settings() {
         panel.close();
         // Remounting a research page would discard its in-progress draft.
         if (changedTrade) await load(!ResearchUI.handles(view));
+        // Read back the normalized symbol before the shared chart notifies subscribers.
+        if (changedLook && db.preferences.splashMarket?.symbol!==symbol)
+            document.dispatchEvent(new Event("splash-market-changed"));
         toast("已保存设置");
     }
 
