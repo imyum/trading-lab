@@ -1,21 +1,44 @@
 #!/bin/sh
-# Require a new version and its matching tag in the same main-branch push.
+# Patch updates push main alone. A release pushes main and its new tag together.
 set -eu
+fail() { echo "Version check: $1" >&2; exit 1; }
 updates=$(cat)
 main=$(printf '%s\n' "$updates" | awk '$3 == "refs/heads/main" { print $2, $4 }')
-[ -n "$main" ] || exit 0
+tags=$(printf '%s\n' "$updates" | awk '$3 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { print $3 }')
+if [ -z "$main" ]; then
+    [ -z "$tags" ] || fail "push release tags only together with main"
+    exit 0
+fi
 set -- $main
 new=$1
 old=$2
-fail() { echo "Release check: $1" >&2; exit 1; }
 version=$(git show "$new:VERSION") || fail "VERSION is missing"
 printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || fail "expected X.Y.Z"
-if git cat-file -e "$old:VERSION" 2>/dev/null; then
-    previous=$(git show "$old:VERSION")
-    highest=$(printf '%s\n' "$previous" "$version" | sort -V | tail -1)
-    [ "$highest" = "$version" ] && [ "$previous" != "$version" ] || fail "bump VERSION above $previous"
-fi
 git show "$new:CHANGELOG.md" | grep -Fxq "## $version" || fail "add a changelog entry for $version"
+node -e '
+    const [commit, version] = process.argv.slice(1)
+    const read = file => JSON.parse(require("node:child_process").execFileSync("git", ["show", commit + ":" + file]))
+    const lock = read("package-lock.json")
+    if ([read("package.json").version, lock.version, lock.packages[""].version].some(v => v !== version)) process.exit(1)
+' "$new" "$version" || fail "align package.json and package-lock.json with VERSION"
+
+patch=${version##*.}
+if ! printf '%s\n' "$old" | grep -Eq '^0+$'; then
+    previous=$(git show "$old:VERSION") || fail "fetch origin/main before pushing"
+    series=${previous%.*}
+    major=${series%.*}
+    minor=${series#*.}
+    if [ "$patch" -gt 0 ]; then
+        [ "${version%.*}" = "$series" ] && [ "$patch" -gt "${previous##*.}" ] || fail "increment the patch of $previous"
+    else
+        [ "$version" = "$major.$((minor + 1)).0" ] || [ "$version" = "$((major + 1)).0.0" ] || fail "expected the next release after $previous"
+    fi
+fi
+if [ "$patch" -gt 0 ]; then
+    [ -z "$tags" ] || fail "patch updates push main without a version tag"
+    exit 0
+fi
+[ "$tags" = "refs/tags/v$version" ] || fail "push only the matching v$version tag together with main"
 tag_oid=$(printf '%s\n' "$updates" | awk -v tag="refs/tags/v$version" '$3 == tag && $4 ~ /^0+$/ {print $2}')
 [ -n "$tag_oid" ] || fail "push a new v$version tag together with main"
 [ "$(git rev-parse "$tag_oid^{commit}")" = "$new" ] || fail "the tag must identify the published commit"
