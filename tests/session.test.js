@@ -6,7 +6,7 @@ const path = require("node:path");
 const {tmpdir} = require("node:os");
 const {mkdtemp, mkdir, readdir, rm, writeFile} = require("node:fs/promises");
 const {openSession} = require("../desktop/session.cjs");
-const {restoreTab} = require("../studio/desktop.js");
+const {restoreTab,restoreTabs} = require("../studio/desktop.js");
 
 async function journal(t) {
     const dir = await mkdtemp(path.join(tmpdir(),"trading-lab-tabs-"));
@@ -59,6 +59,16 @@ test("an interrupted replacement or damaged snapshot cannot block startup", asyn
     assert.equal(await store.write(JSON.stringify(snapshot)),true);
     await writeFile(file+".aborted.tmp","{");
     assert.deepEqual(await openSession(dir).read(),snapshot);
+});
+
+test("legacy sessions keep the active copy and the leftmost of each other page", () => {
+    const keys = ["wallet","new","wallet","calendar","new","calendar","retired"];
+    const saved = {active:2,tabs:keys.map((key,y)=>({key,y}))};
+    const make = state => restoreTab(state,{wallet:"钱包记录",calendar:"交易日历"},{});
+    const {tabs,active} = restoreTabs(saved,make);
+    assert.deepEqual(tabs.map(t=>[t.key,t.y]),[["new",1],["wallet",2],["calendar",3]]);
+    assert.equal(active,tabs[1]);
+    assert.equal(restoreTabs(null,make).active.key,"new");
 });
 
 test("tab restoration restricts destinations, filters and view settings to known values", () => {

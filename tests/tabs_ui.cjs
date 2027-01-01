@@ -22,26 +22,16 @@ async function checkTabs(page) {
     };
     // With no history the shortcut must not fall through to Ctrl+T.
     await reopen([home,blank],blank);
-    await page.locator('#tools [data-tool="home"]').click();
-    await backToNew();
-    // An explicit middle click can still open a second copy.
-    await page.locator('#tools [data-tool="home"]').click({button:"middle"});
-    await check([home,blank,home],home);
-    await close.last().click();
-    await check([home,blank],blank);
-    await reopen([home,blank,home],home);
-    await page.keyboard.press("Control+w");
-    await check([home,blank],blank);
-    await reopen([home,blank,home],home);
-    await close.last().click();
-    await check([home,blank],blank);
+    for (const options of [{},{button:"middle"},{modifiers:["Control"]}]) {
+        await page.locator('#tools [data-tool="home"]').click(options);
+        await backToNew();
+    }
     await search.fill(home);
     await search.press("Enter");
-    await backToNew();
-    assert.equal(await search.inputValue(),home);
-    await page.locator("#show-tools").click();
-    await page.locator('#tool-drawer [data-tool="home"]').click();
-    await backToNew();
+    await check([home,blank],home);
+    await page.keyboard.press("Control+k");
+    await check([home,blank],blank);
+    assert.equal(await search.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),home);
     await page.locator("#show-tools").click();
     await page.locator('#tool-drawer [data-tool="orders"]').click({modifiers:["Control"]});
     await check([home,blank,orders],orders);
@@ -132,17 +122,67 @@ async function checkTabs(page) {
     await reopen(all,blank);
     assert.equal(await search.inputValue(),home);
 
-    // Closing both sides leaves the clicked tab in place. Each undo restores
-    // just one tab, including its search text and position around the survivor.
+    // Reopening an already replaced tool selects the live tab in its new
+    // position. A second undo must still restore the old search.
     await show(tabs.nth(1));
     await check(all,blank);
     await choose(others);
     await check([home],home);
-    await reopen([orders,home],orders);
-    await reopen(all,blank);
+    await page.keyboard.press("Control+t");
+    await page.locator('#tools [data-tool="orders"]').click();
+    await tabs.first().click();
+    await reopen([home,orders],orders);
+    await reopen([home,orders,blank],blank);
     assert.equal(await search.inputValue(),home);
-    await close.first().click();
+    await close.nth(1).click();
     await check([home,blank],blank);
 }
 
-module.exports = {checkTabs};
+// Only a new destination inherits the dashboard filters.
+async function checkDashboardLinks(page) {
+    const tabs = page.locator("#tabs [role=tab]"), titles = ["复盘总览"];
+    const button = name => page.locator("#page").getByRole("button",{name});
+    const clear = page.getByRole("button",{name:"清除筛选",exact:true});
+    const sample = page.locator("main header small"), filtered = await sample.innerText();
+    await page.locator(".home-summary").getByRole("button",{name:"累计净 R"}).click();
+    await page.locator("#panel[open]").waitFor();
+    assert.deepEqual(await tabs.allInnerTexts(),titles);
+    await page.keyboard.press("Escape");
+    await page.evaluate(()=>window.scrollTo(0,48));
+    for (const [label,title] of [
+        ["钱包余额","钱包记录"],["回撤与成本","回撤与成本"],
+        ["单笔期望 / 中位数","分组对照"],["全部分组","分组对照"],["行情回放","行情回放"]
+    ]) {
+        await button(label).scrollIntoViewIfNeeded();
+        const y = await page.evaluate(()=>scrollY);
+        await button(label).click();
+        const existing = titles.includes(title);
+        if (!existing) titles.push(title);
+        assert.deepEqual(await tabs.allInnerTexts(),titles);
+        assert.equal(await tabs.nth(titles.indexOf(title)).getAttribute("aria-selected"),"true");
+        assert.equal(await page.locator("main header h1").innerText(),title);
+        assert.equal(await page.evaluate(()=>scrollY),0);
+        if (existing) {
+            assert.ok(!await clear.isVisible());
+            assert.equal(await page.locator("#min").inputValue(),"3");
+        } else if (title!=="钱包记录") {
+            assert.equal(await sample.innerText(),filtered);
+            if (title==="分组对照") {
+                const minimum = page.locator("#min");
+                assert.equal(await minimum.inputValue(),"1");
+                await minimum.fill("3");
+            }
+            await clear.click();
+        }
+        await tabs.first().click();
+        assert.equal(await page.evaluate(()=>scrollY),y);
+        assert.ok(await clear.isVisible());
+        assert.equal(await sample.innerText(),filtered);
+        assert.equal(await button("金额").getAttribute("aria-pressed"),"true");
+    }
+    await tabs.first().click({button:"right"});
+    await page.getByRole("menuitem",{name:"关闭其他标签页"}).click();
+    assert.deepEqual(await tabs.allInnerTexts(),["复盘总览"]);
+}
+
+module.exports = {checkTabs,checkDashboardLinks};

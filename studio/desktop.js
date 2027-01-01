@@ -39,6 +39,22 @@ function restoreTab(saved, destinations, sortable) {
     };
 }
 
+// Keep the selected copy at its own position when migrating an older session.
+function restoreTabs(saved, makeTab) {
+    const source = Array.isArray(saved?.tabs) && saved.tabs.length ? saved.tabs : [{}];
+    const index = Number.isInteger(saved?.active) && saved.active>=0 && saved.active<source.length ? saved.active : 0;
+    const active = makeTab(source[index]);
+    const seen = new Set([active.key]), tabs = [];
+    source.forEach((state,i) => {
+        if (i===index) return tabs.push(active);
+        const tab = makeTab(state);
+        if (seen.has(tab.key)) return;
+        seen.add(tab.key);
+        tabs.push(tab);
+    });
+    return {tabs,active};
+}
+
 // Keep the Vue nodes and saved session in their original order until drop.
 // Tabs share one width, so the untransformed distance between two titles
 // gives us a stable slot size even while neighbors slide out of the way.
@@ -183,12 +199,11 @@ function createDesktop(bridge, saved) {
     bridge?.updateState().then(showUpdate);
 
     let nextId = 0;
-    const makeTab = state => ({id:++nextId, ...restoreTab(state, nav, columns)});
-    const blank = () => makeTab();
-    const tabs = Array.isArray(saved?.tabs) && saved.tabs.length ? saved.tabs.map(makeTab) : [blank()];
+    const makeTab = state => ({id:++nextId, context:{}, ...restoreTab(state, nav, columns)});
+    let {tabs,active} = restoreTabs(saved,makeTab);
+    const findTab = key => tabs.find(tab => tab.key===key);
     // Keep closed pages local to this window. Only open tabs belong in the journal.
     const closed = [];
-    let active = Number.isInteger(saved?.active) && tabs[saved.active] || tabs[0];
     let switching = false, loaded = false, layout = saved?.layout;
     let previous, pending = Promise.resolve(true), timer;
 
@@ -198,18 +213,18 @@ function createDesktop(bridge, saved) {
     }
     function activate(tab) {
         active = tab;
+        view = tab.key;
         ({filters, ledgerPage, sortKey, descending, month, selectedStart, calendarPeriod,
             calendarAll, unit, mode, reviewMode, marketMode, costBandUnit, hourStep} = tab);
     }
     activate(active);
-    view = active.key;
 
     function flush() {
         if (!bridge || !loaded) return pending;
         clearTimeout(timer);
         capture();
         const json = JSON.stringify({version:1, active:tabs.indexOf(active), layout,
-            tabs:tabs.map(({id,...state}) => state)});
+            tabs:tabs.map(({id,context,...state}) => state)});
         if (json!==previous) {
             previous = json;
             pending = bridge.writeSession(json).catch(() => false).then(ok => {
@@ -230,21 +245,44 @@ function createDesktop(bridge, saved) {
         $("#splash")?.addEventListener("close", () => window.scrollTo(0, y), {once:true});
         loaded = true;
         if (!bridge) return;
-        const later = () => { clearTimeout(timer); timer = setTimeout(flush, 220); };
+        if (saved?.tabs?.length!==tabs.length) later();
         window.addEventListener("scroll", later, {passive:true});
         $("#tool-search").addEventListener("input", later);
+    }
+    function later() {
+        if (!loaded || !bridge) return;
+        clearTimeout(timer);
+        timer = setTimeout(flush, 220);
     }
     const tablist = $("#tabs");
     // On Windows, middle-button autoscroll consumes auxclick on long pages.
     tablist.addEventListener("mousedown",event=>{
         if (event.button===1 && event.target.closest(".desk-tab")) event.preventDefault();
     });
-    const openNew = key => select(makeTab({key}));
-    function openTool(key, open = go) {
-        const existing = tabs.find(tab => tab.key===key);
-        return existing ? select(existing) : open(key);
+    // Page identity is the catalog key. Explicit research tasks may change
+    // the content of a tab, but a normal visit never changes its state.
+    async function openPage(key, context, {replaceBlank=false, prepare}={}) {
+        if (switching || !db || (key!=="new" && !Object.hasOwn(nav,key))) return;
+        const existing = findTab(key);
+        if (context && existing && !ResearchUI.acceptTask(key,existing.context,context)) return;
+        if (prepare) {
+            const source = active;
+            if (!await prepare(context) || source!==active || findTab(key)!==existing) return;
+        }
+        const next = existing || makeTab({key});
+        if (!existing && view!=="new" && key!=="new" && key!=="homepage")
+            next.filters = structuredClone(filters);
+        const replace = !existing && replaceBlank && view==="new";
+        if (!context && !replace) return select(next);
+        return select(next, () => {
+            if (replace) tabs.splice(tabs.indexOf(active),1,next);
+            if (context) {
+                next.context = context;
+                next.y = 0;
+            }
+        }, !!context);
     }
-    const home = createLauncher(() => active, openTool, openNew,
+    const home = createLauncher(() => active, (key,replaceBlank) => openPage(key,undefined,{replaceBlank}),
         layout, next => { layout = next; flush(); });
     const cancelTabDrag = bindTabDrag(tablist, async (from,to) => {
         const tab = tabs[from];
@@ -331,16 +369,14 @@ function createDesktop(bridge, saved) {
         }))), tablist);
         tablist.querySelector('[aria-selected=true]').scrollIntoView({inline:"nearest", block:"nearest"});
         document.title = caption(active)+" · Trading Lab";
-        // A draw can adjust pagination or the selected calendar period. Capture
-        // its final values, after the view has finished rendering.
-        if (loaded && !switching) queueMicrotask(flush);
     }
 
 
-    function render(key) {
-        active.key = key;
-        paintTabs();
-        const landing = key==="new";
+    function render() {
+        // In-page redraws can change pagination or filters, never tab titles.
+        if (switching) paintTabs();
+        else later();
+        const landing = active.key==="new";
         $("#launchpad").hidden = !landing;
         root.classList.toggle("landing", landing);
         if (landing) {
@@ -350,30 +386,31 @@ function createDesktop(bridge, saved) {
         return landing;
     }
 
-    // Commit a reorder, close or reopen only after the active page can leave.
+    // Commit any tab change only after the active page can leave.
     // A background-only change must never remount an editor or ask to discard it.
-    async function select(next, change) {
+    async function select(next, change, reload=false) {
         if (switching || !db || document.querySelector("dialog[open]")) return;
-        if (active===next) {
+        if (active===next && !reload) {
             if (change) {
                 change();
                 paintTabs();
+                later();
             }
             return;
         }
         switching = true;
         try {
             options.hidePopover();
-            const ok = await go(next.key, () => {
-                capture();
-                change?.();
-                if (!tabs.includes(next)) tabs.push(next);
-                activate(next);
-            });
-            if (ok) {
-                window.scrollTo(0, next.y);
-                flush();
-            }
+            if (view==="diary" && !await DiaryUI.leave()) return;
+            if (!ResearchUI.leave()) return;
+            capture();
+            change?.();
+            if (!tabs.includes(next)) tabs.push(next);
+            activate(next);
+            draw();
+            window.scrollTo(0, next.y);
+            if (view==="market") autoSyncMarket(all);
+            flush();
         } finally { switching = false; }
     }
     function close(tab, mode="current") {
@@ -382,7 +419,7 @@ function createDesktop(bridge, saved) {
         const remove = new Set(mode==="right" ? tabs.slice(i+1)
             : mode==="others" ? tabs.filter(item=>item!==tab) : [tab]);
         if (!remove.size) return;
-        const placeholder = remove.size===tabs.length ? blank() : null;
+        const placeholder = remove.size===tabs.length ? makeTab() : null;
         const next = !remove.has(active) ? active : mode==="current" ? tabs[i+1] || tabs[i-1] || placeholder : tab;
         return select(next, () => {
             // Descending removal preserves the original indices for successive undos.
@@ -396,10 +433,12 @@ function createDesktop(bridge, saved) {
     function reopen() {
         const entry = closed.at(-1);
         if (!entry) return;
-        return select(entry.tab, () => {
+        const replace = tabs.length===1 && active===entry.placeholder && !active.query;
+        const existing = !replace && findTab(entry.tab.key);
+        return select(existing || entry.tab, () => {
             closed.pop();
-            if (tabs.length===1 && active===entry.placeholder && active.key==="new" && !active.query)
-                tabs.pop();
+            if (existing) return;
+            if (replace) tabs.pop();
             tabs.splice(entry.index,0,entry.tab);
         });
     }
@@ -418,8 +457,9 @@ function createDesktop(bridge, saved) {
         await cycle(event.key==="ArrowRight"?1:-1);
         tablist.querySelector('[aria-selected=true]').focus();
     };
-    $("#new-tab").onclick = () => select(blank());
-    $("#brand-home").onclick = () => openTool("homepage", openNew);
+    const launch = () => openPage("new");
+    $("#new-tab").onclick = launch;
+    $("#brand-home").onclick = () => openPage("homepage");
     document.addEventListener("keydown", async event => {
         if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
         const key = event.key.toLowerCase();
@@ -429,16 +469,18 @@ function createDesktop(bridge, saved) {
         if (!db || document.querySelector("dialog[open]")) return;
         const target = menuTab || active;
         dismissMenu();
-        if (key==="t") return event.shiftKey ? reopen() : select(blank());
+        if (key==="t") return event.shiftKey ? reopen() : launch();
         if (key==="w") close(target);
         if (key==="tab") await cycle(event.shiftKey ? -1 : 1);
         if (key==="k") {
-            if (view!=="new") await select(blank());
+            if (view!=="new") await launch();
             if (view==="new") $("#tool-search").select();
         }
     }, true);
     paintTabs();
-    return {render, showHome:home, enterLab:() => openTool("new"), ready, flush};
+    return {render, showHome:home, openPage, enterLab:launch, ready, flush,
+        get context() { return active.context; },
+        get scrollTop() { return active.y; }};
 }
 
-if (typeof module!=="undefined") module.exports = {restoreTab};
+if (typeof module!=="undefined") module.exports = {restoreTab,restoreTabs};

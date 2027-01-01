@@ -156,8 +156,7 @@ async function settings() {
             saving = panel.inert = false;
         }
         panel.close();
-        // Remounting a research page would discard its in-progress draft.
-        if (changedTrade) await load(!ResearchUI.handles(view));
+        if (changedTrade) await load();
         // Read back the normalized symbol before the shared chart notifies subscribers.
         if (changedLook && db.preferences.splashMarket?.symbol!==symbol)
             document.dispatchEvent(new Event("splash-market-changed"));

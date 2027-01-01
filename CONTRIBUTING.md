@@ -53,13 +53,17 @@ Electron 管理窗口和应用生命周期，Python 服务处理订单、计算�
 
 ## 运行测试
 
-在项目根目录执行以下命令，一次完成 Node.js 与 Python 单元测试、Edge 页面回归和 Electron 启动及重启验证。
+小改动只运行相关用例。同一批改动合并检查一次，在项目根目录按范围选一条命令。默认不启动 Electron，也不生成截图。
 
-```powershell
-npm.cmd run verify
-```
+| 范围 | PowerShell 命令 |
+| --- | --- |
+| 基础检查（Node.js 和 Python） | `npm.cmd run verify` |
+| 基础检查与指定页面的无头 Edge 回归 | `npm.cmd run verify -- --web research wallet ui` |
+| 基础检查与全部五组无头 Edge 回归 | `npm.cmd run verify -- --web` |
 
-默认使用仓库同级的 `TradingLab-Temp`，可通过环境变量 `TL_TEMP_DIR` 指定其他专用临时目录。测试使用虚构档案，默认不输出截图。日常修改可以先运行相关用例。
+可选页面组为 `contracts`、`optimizer`、`research`、`wallet`、`ui`。以上命令在仓库同级的 `TradingLab-Temp` 建立独立临时目录，使用虚构档案，结束后清理。可用 `TL_TEMP_DIR` 指定其他父目录。
+
+以下单项命令用于开发和排查。仅在需要验证桌面窗口、启动或会话恢复时运行 `smoke`，准备打包时留到解包版验证。
 
 | 范围 | PowerShell 命令 |
 | --- | --- |
@@ -106,8 +110,8 @@ npm.cmd run verify
 按一次正式交付统一升版。UI 调整、修复和小幅优化升补丁位（如 `3.0.1`），新增独立功能升次版本（`3.1.0`），重大不兼容或代际重构升主版本（`4.0.0`）。讨论、文档编辑和本地试打包无需单独升版。
 
 1. 在仓库中运行一次 `git config core.hooksPath .githooks`，启用[发布检查](.githooks/pre-push)。确认 [VERSION](VERSION)、[package.json](package.json)、[锁文件](package-lock.json) 版本一致，在 [CHANGELOG.md](CHANGELOG.md) 添加相应的 `## X.Y.Z` 条目。正式版本须高于远端 `main`，已发布标签不得重用。
-2. 执行 `npm.cmd run verify`。通过后运行 `npm.cmd run dist`，在 `release/<版本号>/` 生成解包客户端、NSIS 安装程序和更新元数据。仅需解包客户端时可运行 `npm.cmd run pack`。两条命令都不会上传文件。
-3. 用 `TL_EXE` 指向解包目录中的 `TradingLab.exe`，在独立档案中运行冒烟测试。核对程序版本、资源清单和隐私数据。检查代码签名状态，如未签名需在发布说明中注明。确认 `latest.yml` 中的版本、文件名、大小和 SHA-512 与安装包一致。
+2. 按改动范围完成一次[测试](#运行测试)，已通过的同批检查无需重复。运行 `npm.cmd run dist`，在 `release/<版本号>/` 生成解包客户端、NSIS 安装程序和更新元数据。仅需解包客户端时可运行 `npm.cmd run pack`。两条命令都不会上传文件。
+3. 用 `TL_EXE` 指向解包目录中的 `TradingLab.exe`，在独立档案中运行一次 `npm.cmd run smoke`（首次启动和一次重启）。核对程序版本、资源清单和隐私数据。检查代码签名状态，如未签名需在发布说明中注明。确认 `latest.yml` 中的版本、文件名、大小和 SHA-512 与安装包一致。本机安装后只核对版本、档案路径与启动入口，不重复运行桌面测试。
 4. 在已审核的发布提交上创建标签并原子推送。以下命令在本地 `main` 分支执行。
 
    ```powershell
@@ -116,5 +120,5 @@ npm.cmd run verify
    git push --atomic origin main "refs/tags/$tag"
    ```
 
-5. 确认远端分支和标签指向同一提交。在相应的 GitHub Release 草稿中上传同一次构建的安装程序、`.exe.blockmap`、`latest.yml` 和为这些文件生成的 `SHA256SUMS.txt`。核对附件后发布为正式版本。
-6. 从公开发布页验证匿名下载、校验和与版本发现。核验完成后清理本次的临时档案、构建中间文件和重复截图。保留仍在使用的客户端、档案、历史行情和备份。
+5. 确认远端分支和标签指向同一提交。在相应的 GitHub Release 草稿中上传同一次构建的安装程序、`.exe.blockmap`、`latest.yml` 和为这些文件生成的 `SHA256SUMS.txt`。根据上传结果确认四个附件均已成功上传，发布为正式版本。上传后不再下载附件复验。
+6. 清理本次的临时档案、构建中间文件和重复截图。保留仍在使用的客户端、档案、历史行情和备份。

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal
+from functools import lru_cache
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -23,7 +24,7 @@ from .market import DAY, candles, required_days
 from .orders import Inputs, Rates, Settings, zone, parse_time
 from .research import Research
 from .splash_market import SplashMarket, normalize_market
-from .storage import Storage, atomic_write
+from .storage import Storage, atomic_write, file_version
 from .wallet import Wallet, previous_closes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,9 +117,19 @@ def serialize(trade, tz, result=None):
     return raw
 
 
+def _thumbnail(source, _version):
+    with Image.open(source) as img:
+        img.thumbnail((520, 320))
+        buf = BytesIO()
+        img.convert("RGB").save(buf, "JPEG", quality=85)
+        return buf.getvalue()
+
+
 class Journal:
     def __init__(self, data, cache=None):
         self.store = Storage(data)
+        # Per journal, keep only compressed previews. Check ownership before every hit.
+        self.thumbnail = lru_cache(maxsize=64)(_thumbnail)
         self.cache = cache or data.parent / ".market-cache"
         self.splash = SplashMarket(self.cache)
         self.diary = Diary(data / "diary")
@@ -154,11 +165,11 @@ class Journal:
                                      instrument=instrument(t.inputs.symbol, contracts)) for t in trades],
                         days=required_days(trades, tz, contracts), progress=self.progress, columns=self.read_columns())
 
-    def market(self, sync=False, requested=None):
+    def market(self, sync=False, requested=None, *, partial=False):
         with self.lock:
             tz = zone(self.store.read_settings().time_zone)
             days = required_days(self.store.list_trades(), tz, read_contracts(self.store.root))
-        # Only download requested order days, but return the entire local cache for the view.
+        # Only order days are eligible. Existing clients still get the full series.
         targets = set(days)
         if requested is not None:
             if not isinstance(requested, list) or not all(
@@ -166,6 +177,8 @@ class Journal:
                     and type(pair[1]) is int for pair in requested):
                 raise ValueError("行情日期无效")
             targets.intersection_update(map(tuple, requested))
+        if partial:
+            days = sorted(targets)
         if sync and not self.sync_lock.acquire(False):
             raise ValueError("行情正在同步中")
         series, errors = {}, []
@@ -189,7 +202,11 @@ class Journal:
                     errors.append(f"{label} · {exc}")
                     rows = candles(self.cache, files, inst=inst, window=(start, end))
                 series.setdefault(inst, []).extend(rows)
-            return dict(series=series, errors=errors)
+            result = dict(series=series, errors=errors)
+            if partial:
+                # Include empty days so callers can also remove stale candles.
+                result["days"] = days
+            return result
         finally:
             if sync:
                 self.progress = ""
@@ -213,7 +230,7 @@ class Journal:
             finally:
                 self.watchlist_lock.release()
         if action == "sync":
-            return self.market(True, body.get("days"))
+            return self.market(True, body.get("days"), partial=body.get("partial") is True)
         with self.lock:
             if action in ("diary-save", "diary-trash", "diary-photo"):
                 return self.diary.update(action, body)
@@ -350,17 +367,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data((ROOT / "studio" / path).read_bytes(), STATIC[path])
             elif path.startswith(("image/", "thumb/")):
                 kind, uid, name = path.split("/")
-                rel = uid + "/" + name
-                if not any(t.id == uid and rel in t.screenshots for t in journal.store.list_trades()):
-                    raise ValueError("图片未关联")
-                source = journal.store.screenshot_path(uid, rel)
+                source = journal.store.linked_screenshot(uid, name)
                 if kind == "image":
                     return self.send_data(source.read_bytes(), "image/png")
-                with Image.open(source) as img:
-                    img.thumbnail((520, 320))
-                    buf = BytesIO()
-                    img.convert("RGB").save(buf, "JPEG", quality=85)
-                    return self.send_data(buf.getvalue(), "image/jpeg")
+                return self.send_data(journal.thumbnail(source, file_version(source)), "image/jpeg")
             elif path.startswith("diary-image/"):
                 return self.send_data(journal.diary.image_path(path).read_bytes(), "image/png")
             elif path == "diary" or path.startswith("diary/"):

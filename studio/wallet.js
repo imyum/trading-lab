@@ -32,7 +32,7 @@ function walletPage(){
             x?'#'+x.serial+'　'+esc(x.symbol)+' ↗':esc(e.note||"—")],x?()=>detail(x,[x]):undefined);
     }).join("");
     return walletSummary()+card("余额曲线",chart([{name:"余额",a:points}],
-        {width:1060,height:258,wallet:true}),'<small>期初 '+units(w.initial)+'　·　按流水顺序　·　USDT</small>')+
+        {width:1060,height:258,wallet:true}),'<small>期初 '+units(w.initial)+' · 按流水顺序</small>')+
         card("钱包流水　<small>"+rows.length+" 条</small>",body?table(["序号","时间","类型","变动 (U)","余额 (U)","订单 / 备注"],body):empty("暂无对应流水"),
             segments(Object.keys(choices),cashFilter,v=>{cashFilter=v;draw();}));
 }
@@ -60,10 +60,10 @@ function ladderDialog(){
     ])).join("");
     modal("风险阶梯 · V"+w.version,()=>grid("stack",
         grid("duo",field("初始余额 (USDT)",inp("initial",w.initial,"text",w.locked?"readonly":"")),
-            '<p>'+(w.locked?"已有记录，初始余额已永久锁定。":"保存第一笔订单或资金流水后，初始余额永久锁定。")+
-            '新阶梯仅用于之后新建的订单，已挂订单保留原风险。</p>'),
+            '<p>'+(w.locked?"初始余额已永久锁定。":"首笔订单或资金流水保存后，初始余额永久锁定。")+
+            '新阶梯仅对新订单生效，已挂订单保留原风险。</p>'),
         '<div class="ladder">'+table(["档位","入档净值","单笔风险","升档线","降档线","升档需赚"],rows)+'</div>'),{
-        footer:()=>'<small>升档线随下一档入档净值变化。风险范围 5–200 U。</small>'+
+        footer:()=>'<small>升档线为下一档入档净值 · 单笔风险 5–200 U</small>'+
             cancelDialog()+btn("预览设置",ev=>previewChange(ev,{
                 kind:"rules",initial:val("initial"),rows:w.rows.map((_,i)=>[0,1,2].map(j=>!i&&j===2?null:val("step-"+i+"-"+j)))
             }),"primary")
@@ -107,9 +107,11 @@ async function previewChange(ev,body){
                     cashFilter="全部流水";
                     // Keep both layers locked until the refreshed balance is visible.
                     // Once committed, never offer a second confirmation on a failed refresh.
+                    let message="已"+label;
                     try{await load();}
+                    catch(error){message="钱包变更已保存，刷新失败。"+error.message;}
                     finally{zoom.close();panel.close();}
-                    toast("已"+label);
+                    toast(message);
                 }finally{saving=false;controls.forEach(b=>b.disabled=false);}
             },"primary")
         });

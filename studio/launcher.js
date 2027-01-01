@@ -11,7 +11,7 @@ const menu = {
 const nav = Object.assign({}, ...Object.values(menu));
 const navGroups = Object.entries(menu).map(([group, pages]) => [group, Object.keys(pages)]);
 
-function createLauncher(current, open, openNew, saved, saveLayout) {
+function createLauncher(current, open, saved, saveLayout) {
     const metrics = $("#summary"), tools = $("#tools"), search = $("#tool-search"), drawer = $("#tool-drawer");
     const aliases = {diary:"心得日志", gallery:"复盘截图", market:"K线 回放", lab:"实验室", wallet:"余额 充值 出金"};
     const catalog = navGroups.flatMap(([group, keys]) => keys.map(key => ({
@@ -39,7 +39,7 @@ function createLauncher(current, open, openNew, saved, saveLayout) {
             const tile = document.createElement("button");
             tile.className = "tool";
             tile.dataset.tool = key;
-            tile.title = nav[key]+" · Ctrl + 单击在新标签页打开";
+            tile.title = nav[key]+" · Ctrl + 单击保留导航页";
             tile.innerHTML = '<span class="miniature">'+menuPreview(key)+'</span>'+
                 '<span class="tool-icon" aria-hidden="true">'+toolSymbol(key)+'</span>'+
                 '<span class="tool-name">'+nav[key]+'</span>';
@@ -76,7 +76,7 @@ function createLauncher(current, open, openNew, saved, saveLayout) {
         '<button class="drawer-close" aria-label="关闭" title="关闭 (Esc)">'+icon("close")+'</button></div>'+
         '<div class="drawer-list">'+navGroups.map(([group,keys]) =>
             '<section><h3>'+group+'</h3>'+keys.map(key =>
-                '<button data-tool="'+key+'" title="Ctrl + 单击在新标签页打开">'+icon(key)+nav[key]+'</button>'
+                '<button data-tool="'+key+'" title="Ctrl + 单击保留导航页">'+icon(key)+nav[key]+'</button>'
             ).join("")+'</section>'
         ).join("")+'</div>';
     $("#show-tools").onclick = () => {
@@ -89,7 +89,7 @@ function createLauncher(current, open, openNew, saved, saveLayout) {
         if (!button || event.button>1) return;
         event.preventDefault();
         if (drawer.open) drawer.close();
-        (event.ctrlKey || event.button===1 ? openNew : open)(button.dataset.tool);
+        open(button.dataset.tool, !event.ctrlKey && event.button!==1);
     }
     for (const list of [tools,drawer]) {
         list.onmousedown = event => {

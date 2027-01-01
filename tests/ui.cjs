@@ -1,7 +1,7 @@
 const {chromium}=require("playwright-core");
 const assert=require("node:assert/strict");
 const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
-const {checkTabs}=require("./tabs_ui.cjs");
+const {checkTabs,checkDashboardLinks}=require("./tabs_ui.cjs");
 (async()=>{
     const browser=await chromium.launch({channel:"msedge"});
     try{
@@ -278,6 +278,7 @@ const {checkTabs}=require("./tabs_ui.cjs");
         await click("筛选");
         await choose("direction","做空");
         await click("应用筛选");
+        await checkDashboardLinks(p);
         assert.equal(await costText(),cost(orders.filter(x=>x.inputs.direction==="做空")));
         await click("清除筛选");
         await click("净 R");
@@ -568,9 +569,10 @@ const {checkTabs}=require("./tabs_ui.cjs");
         await click("应用筛选");
         assert.equal(await el(".ledger tbody tr").count(),1);
         assert.equal(await updated.count(),1);
-        await nav("截图复盘");
+        // Exercise a link with multi-select filters, separately from the blank launcher.
+        await p.evaluate(()=>desktopTabs.openPage("gallery"));
         assert.equal(await el("#page .shot").count(),1);
-        await nav("订单管理");
+        await p.getByRole("tab",{name:"订单管理"}).click();
         await click("清除筛选");
         await click("筛选");
         await filter("mistake","").check();

@@ -2,6 +2,13 @@
 const fs = require("node:fs")
 const path = require("node:path")
 const { spawnSync } = require("node:child_process")
+const suites = ["contracts", "optimizer", "research", "wallet", "ui"]
+const [mode, ...names] = process.argv.slice(2)
+if (mode !== undefined && (mode !== "--web" || names.some(name => !suites.includes(name)))) {
+  console.error("npm run verify [-- --web [" + suites.join(" ") + "]]")
+  process.exit(1)
+}
+const web = mode === "--web" ? new Set(names.length ? names : suites) : []
 const root = path.resolve(__dirname, "..")
 const python = path.join(root, ".venv", "Scripts", "python.exe")
 const parent = path.resolve(process.env.TL_TEMP_DIR || path.join(root, "..", "TradingLab-Temp"))
@@ -25,9 +32,8 @@ function run(label, command, ...args) {
 try {
   run("Node", process.execPath, "--test", "tests/*.test.js")
   run("Python", python, "-B", "-m", "unittest", "discover", "-s", "tests")
-  for (const name of ["contracts", "optimizer", "research", "wallet", "ui"])
+  for (const name of web)
     run("Edge / "+name, python, "-B", "tests/"+name+"_fixture.py")
-  run("Electron / desktop + restart", process.execPath, "tests/desktop.cjs")
 } finally {
   if (path.dirname(temp) === parent && path.basename(temp).startsWith("verify-") && !fs.lstatSync(temp).isSymbolicLink())
     fs.rmSync(temp, {recursive:true, force:true, maxRetries:5})

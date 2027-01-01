@@ -112,6 +112,8 @@ test("Comparison uses average cost, honors sample threshold and distinguishes cr
     assert.deepEqual(compareGroups(rows,"标的","交易方向",3,"avg"),[]);
 });
 test("Simulations cannot use future outcomes or outcomes from excluded orders",()=>{
+    const tied=[row(1,0,10,-1),row(2,10,20,1),row(3,11,21,1)];
+    assert.deepEqual(simulate(tied,{loss:1}).kept.map(x=>x.id),["1","2"]);
     assert.deepEqual(simulate(a,{streak:1,pause:1}).kept.map(x=>x.id),["1","2"]);
     assert.deepEqual(simulate(a,{loss:1}).kept.map(x=>x.id),["1","2","3"]);
     assert.equal(simulate(a,{cap:2}).skipped.length,2);

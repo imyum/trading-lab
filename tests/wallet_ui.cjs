@@ -36,6 +36,10 @@ const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench
         assert.equal(await el(".trade-summary .sharpe strong").innerText(),sharpe);
         await el(".balance-tile").click();
         assert.equal(await el("main header h1").innerText(),"钱包记录");
+        await nav("复盘总览");
+        await el(".balance-tile").click();
+        assert.deepEqual(await el("#tabs [role=tab]").allInnerTexts(),["复盘总览","订单管理","钱包记录"]);
+        assert.equal(await el("#tabs [aria-selected=true]").innerText(),"钱包记录");
         await nav("交易习惯");
         assert.equal(await el(".trio .card").filter({hasText:"本笔胜率"}).count(),3);
         await el(".trio").scrollIntoViewIfNeeded();

@@ -1,7 +1,7 @@
 "use strict";
 globalThis.LabStrategies=function(ui){
     const {state,request,idOf,persist,listOf,symbol,stampDate,dayAfter,latest,ratio,rText,actionBadge,small,select,inputDate,textArea,back,explain,
-        stat,stats,pick,origin,render,busy,fetchBtn,refresh}=ui;
+        stat,stats,pick,origin,render,busy,fetchBtn}=ui;
     // Rules and reports retain the timezone that defined their calendar boundaries.
     function localAt(t,z){
         const parts=z.match(/([+-])(\d+)(?::(\d+))?/);
@@ -26,20 +26,20 @@ globalThis.LabStrategies=function(ui){
         return reports.length?table(["规则版本","检验区间","笔数","净 R","区间","结论","操作"],
             reports.map(r=>tr([esc(ruleOf(r.rule)?label(ruleOf(r.rule)):r.title),localAt(r.start,r.zone).slice(0,10)+" 至 "+localAt(r.end-1,r.zone).slice(0,10),
                 r.n,rText(r.total),r.repeated?pill("有重叠","notice"):pill("首次"),esc(r.verdict||"待复核"),readReport(r)])).join("")):
-            empty("检验过的区间会保存在这里。同一段行情重复使用时会标记重叠。");
+            empty("暂无检验记录");
     }
     function home(){
+        Object.assign(state.context,{draft:null,rule:null,report:null});
         const rules=listOf("rule"),reports=listOf("report");
         render("策略研究",origin(),()=>{
             const intro=`<div class="lab-intro">
-                <div class="lab-intro-main"><span class="lab-kicker">03　/　向前验证</span>
-                    <h2>先写清楚做法，再看后来的行情。</h2>
-                    <p>从过往选择提炼方向习惯，或手动定义一条假设。冻结条件与费率后，在之后的每一分钟独立模拟，无需原订单。</p>
+                <div class="lab-intro-main">
+                    <h2>新建策略规则</h2>
+                    <p>从历史订单提炼规则，或手动设置条件。冻结规则和费率后，用后续行情逐分钟检验。</p>
                     <div class="row">${btn("提炼候选规则",()=>compose(),"primary","strategies")}${btn("手动写规则",()=>compose({manual:true}))}</div>
                 </div>
                 <div class="lab-intro-side">
-                    ${line("方向模仿","过去的决定")}${line("检验依据","后续连续行情")}${line("结算方式","每笔计划风险 1R")}
-                    <p>若只想筛选原有订单，使用左侧的「规则实验」。</p>
+                    ${line("行情周期","1 分钟")}${line("计划风险","每笔 1R")}${line("结算范围","独立模拟")}
                 </div></div>`;
             return (!rules.length?intro:"")+
                 (rules.length?card("冻结版本",rules.map(r=>`<div class="lab-history-row">
@@ -67,7 +67,7 @@ globalThis.LabStrategies=function(ui){
             f("rule-side","允许方向",["双向","做多","做空"],p.side),
             f("rule-every","观察间隔",units([1,5,15,30,60]),p.every),
             f("rule-startHour","每日开始",hours.slice(0,-1),p.startHour),f("rule-endHour","结束 · 不含",hours.slice(1),p.endHour))+
-            explain("信号的准确含义","区间振幅等于最高减最低。位置 = 2 ×（最后收盘 − 区间最低）/ 振幅 − 1。动量、均线偏离、影线差分别把收盘减开盘、收盘减窗口内分钟收盘均值、合并为一根 K 线后的下影减上影，再除以振幅。零振幅时取 0。绝对值达到门槛才行动，顺向把非负值看作多。额外确认要求动量与最终方向同号。"))+
+            explain("信号计算","区间振幅等于最高减最低。位置 = 2 ×（最后收盘 − 区间最低）/ 振幅 − 1。动量、均线偏离、影线差分别把收盘减开盘、收盘减窗口内分钟收盘均值、合并为一根 K 线后的下影减上影，再除以振幅。零振幅时取 0。绝对值达到门槛才行动，顺向把非负值看作多。额外确认要求动量与最终方向同号。"))+
             card("进出场与风险",grid("lab-fields",
                 f("rule-method","入场方式",["趋势追单","回调挂单"],p.method),
                 field("挂单回调幅度 %",decimal("rule-pullback",p.pullback,.001,20)),
@@ -80,10 +80,10 @@ globalThis.LabStrategies=function(ui){
                 small("按当日已实现净 R 判断。触发后当天不再挂单，次日重置。")));
     }
     function fitText(d){
-        return d.fit==null?`<p>仅有 ${d.n} 笔连续盘面，暂不推断个人习惯。下方使用可修改的手动参数。</p>`:
+        return d.fit==null?`<p>仅 ${d.n} 笔连续样本，无法拟合。请手动设置参数。</p>`:
             `<div class="lab-fit"><b>${ratio(d.fit,d.n)}</b><span>方向拟合 ${d.fit} / ${d.n}<br>${small(`多数方向 ${ratio(d.majority,d.n)}`)}</span></div>
-            <p>在 ${d.choices} 个方向条件中选择一致次数最多的一个。止损和目标用计划中位数，方式取最常用值。频率、挂单幅度和时限需自行确认。</p>
-            ${d.fit<=d.majority?'<p class="notice">原始候选没有超过只猜常用方向的结果。</p>':""}
+            <p>已从 ${d.choices} 个条件中选取方向一致率最高的一项。止损和目标取计划中位数，入场方式取众数。请核对频率、挂单幅度和时限。</p>
+            ${d.fit<=d.majority?'<p class="notice">候选规则的一致率未超过多数方向基准。</p>':""}
             <details class="lab-info"><summary>比较前 5 种方向条件</summary>${d.alternatives.map((v,i)=>
                 `<button type="button" class="rule-suggestion" data-fit="${i}"><span>${v.lookback}m ${esc(v.family)} · ${v.reverse?"逆向":"顺向"}</span><b>${ratio(v.score,d.n)}</b></button>`).join("")}
             <p>点击替换方向条件。比较的是所有原单，不含过滤、额外确认、风险约束和收益。</p></details>`;
@@ -96,6 +96,7 @@ globalThis.LabStrategies=function(ui){
             <b>风险约束</b><p>每笔风险 1R。${p.dailyLimit?"每日最多 "+p.dailyLimit+" 笔。":"不限每日笔数。"}${+p.dayStop?"当日结算净 R ≤ −"+esc(p.dayStop)+" 时停手。":"不设日内亏损上限。"}</p></div>`;
     }
     function compose({thesis="",source="",until="",parent=null,manual=false}={}){
+        Object.assign(state.context,{draft:{thesis,source,until,parent,manual},rule:null,report:null});
         const defaultDate=parent?.until||until||dayAfter(latest(),-1);
         const pending={title:parent?.title||"",thesis:parent?.thesis||thesis};
         let chosen=null;
@@ -132,8 +133,8 @@ globalThis.LabStrategies=function(ui){
         render(head,origin(),()=>`<div class="lab-rule-layout" data-guard><div class="stack">
             ${card("研究假设",grid("stack",
                 grid("duo",field("名称",inp("ruleTitle",pending.title,"text",'maxlength="80" placeholder="为规则命名"')),field("参考截止日 · 含当日",inputDate("ruleUntil",defaultDate))),
-                field("你想验证什么",textArea("ruleThesis",pending.thesis,"例如，加入更高周期的同向确认，是否能减少逆势动作？",3,2000)),
-                row(small("文字不会自动变成交易条件。"),busy("按截止日重置参数",async()=>suggest(),""))))}
+                field("验证目标",textArea("ruleThesis",pending.thesis,"例如，增加高周期确认以减少逆势入场",3,2000)),
+                row(small("文字说明不参与模拟。"),busy("按截止日重置参数",async()=>suggest(),""))))}
             <div class="stack" id="ruleParameters">${empty("正在读取截止日前的盘面…")}</div>
             </div><div class="stack lab-rule-side">
             ${card(parent?"版本来源":manual?"手动条件":"原始拟合",'<div id="ruleFit"></div>')}
@@ -149,30 +150,32 @@ globalThis.LabStrategies=function(ui){
             if(chosen!==val("ruleUntil"))$("#ruleFit").innerHTML="<p>参考日已变化，点击「按截止日重置参数」。</p>";
         };
         $("#ruleParameters").oninput=update;$("#ruleParameters").onchange=update;
-        suggest().catch(err=>{if($("#ruleParameters"))$("#ruleParameters").textContent=err.message;});
+        const target=$("#ruleParameters");
+        suggest().catch(err=>{if(target.isConnected)target.textContent=err.message;});
     }
 
     function rulePage(r){
+        Object.assign(state.context,{draft:null,rule:r.id,report:null});
         const reports=listOf("report").filter(v=>v.rule===r.id);
         const minimum=dayAfter(r.until),start=reports.length?localAt(Math.max(...reports.map(v=>v.end)),r.zone).slice(0,10):minimum;
         const against=ruleOf(r.parent);
         render(label(r),`${symbol(r.inst)}  ·  ${r.zone}  ·  参考至 ${r.until}`,()=>
             `<div class="lab-rule-layout"><div class="stack">
             ${card("选择后续行情",grid("stack",
-                '<p>按冻结的条件独立开平仓。区间最长 31 个已结束的交易日，首次可从 '+minimum+' 开始。</p>',
+                '<p>最早从 '+minimum+' 开始，最多选 31 个已结束的交易日。</p>',
                 grid("duo",field("开始日",inputDate("verifyFrom",start)),field("结束日 · 含当日",inputDate("verifyTo",start))),
                 '<small id="coverageInfo"></small>',
                 row(fetchBtn("verifyFrom","verifyTo","补齐区间行情",r.zone),busy("运行逐分钟检验",async ok=>{
                     const x=await request("verify",{rule:r.id,from:val("verifyFrom"),to:val("verifyTo")});
                     if(!ok())return;persist(x);report(x);
                 },"primary","play")),
-                small("补齐时仅请求 OKX 公开行情。所有模拟保存在研究档案里，不改动订单或钱包。")))}
+                small("仅获取 OKX 公开行情。模拟结果不影响订单或钱包。")))}
             ${card("本版检验记录",reportRows(reports))}
-            ${card("如何处理分钟内的不确定性",'<p>信号只用前面已收盘的分钟线。多空回调单以挂单价触价成交，触发当根不计止盈，止损优先。后续跳空穿过止损按开盘价，穿过止盈按目标价。同根双触且开盘未越界时按止损。缺线中断或到期未完结的交易不计入收益。</p>')}
+            ${explain("分钟内成交与结算规则","信号仅使用已收盘的分钟线。回调单触价后按挂单价成交，触发当根只计止损。后续跳空穿过止损按开盘价，穿过止盈按目标价。同根双触且开盘未越界时按止损。缺线中断或到期未完结的交易不计入收益。")}
             </div><div class="stack">
             ${card("冻结条件",(r.thesis?`<p class="lab-text">${esc(r.thesis)}</p>`:"")+preview(r.params)+
                 `<p>手续费 + 滑点</p><p>${esc(rateLine(r.rates))}</p>`)}
-            ${card("对照规则",`<p>${against?esc(label(against)+" · "+describe(against.params)):"15 分钟区间中点顺向，无额外确认，强度门槛为零。其他执行参数相同。"}</p><p>两组使用本版冻结的费率。相同参数会得到相同结果。</p>`)}
+            ${card("对照规则",`<p>${against?esc(label(against)+" · "+describe(against.params)):"15 分钟区间中点顺向，无额外确认，强度门槛为零。其他执行参数相同。"}</p><p>两组均使用本版冻结费率。</p>`)}
             </div></div>`,()=>grid("row",back(home,"策略研究"),btn("派生版本",()=>compose({parent:r}),"","plus")));
         for(const id of ["verifyFrom","verifyTo"])$("#"+id).min=minimum;
         $("#verifyFrom").onchange=()=>{if(val("verifyFrom")>val("verifyTo"))$("#verifyTo").value=val("verifyFrom");};
@@ -191,7 +194,7 @@ globalThis.LabStrategies=function(ui){
     function attribution(x,time){
         const a=x.attribution;if(!a)return "";
         const rowOf=(label,obj)=>tr([label,obj.n,metricText(obj.wins,obj.wins),rText(obj.total),rText(obj.winners)]);
-        return card("哪些机会改变了",table(["按信号分钟分组","笔数","其中盈利","净 R","盈利单合计"],
+        return card("信号差异",table(["按信号分钟分组","笔数","其中盈利","净 R","盈利单合计"],
             rowOf("两版都有 · 本版",a.overlapMain)+rowOf("两版都有 · 对照",a.overlapBase)+
             rowOf("本版独有",a.extra)+rowOf("对照独有",a.missed))+
             `<p>同一分钟发出信号且两边都有完整成交路径的共 ${a.both} 次，其中方向相反 ${a.opposite} 次。时点不同时各自计入独有，持仓互斥也会改变后续可用机会。</p>`+
@@ -219,14 +222,15 @@ globalThis.LabStrategies=function(ui){
         }catch(err){if(epoch===state.epoch)toast(err.message);}
     }
     function report(x){
+        Object.assign(state.context,{draft:null,report:x.id,rule:x.rule});
         const r=ruleOf(x.rule),m=x.main,b=x.baseline;
         const time=t=>localAt(t,x.zone);
         const drawdown=v=>metricText(-v,fmt(+v)+" R");
         const summary=(label,y)=>tr([label,y.n,rText(y.total),rText(y.average),winRate(y.n?y.wins/y.n:null),drawdown(y.drawdown),rText(y.double)]);
         function guard(fn){return ()=>{if(!state.dirty||confirm("尚未保存本轮结论，仍然离开？"))fn();};}
         const note=[
-            x.repeated?`与 ${x.repeated} 份已有报告的日期重叠。重复比较只适合探索。`:"",
-            x.familiar||x.practiced?`这段行情已有 ${x.familiar||0} 笔原单、${x.practiced||0} 轮跟练。未用这些订单成交，但你可能看过这段行情。`:"",
+            x.repeated?`与 ${x.repeated} 份报告日期重叠，重复比较仅供探索。`:"",
+            x.familiar||x.practiced?`该区间已有 ${x.familiar||0} 笔原单、${x.practiced||0} 轮跟练。原单不参与模拟，可能存在熟悉度偏差。`:"",
             x.missing?.length?"缺线日期 "+x.missing.slice(0,5).map(v=>time(v.time).slice(0,10)+"（"+v.count+" 根）").join("、"):"",
             m.n<30?"成交样本较少，结果容易受个别订单影响。":"",
             x.present!==x.expected||m.broken?"行情不完整。中断的机会未计收益，需要补齐后再检验。":"",
@@ -246,7 +250,7 @@ globalThis.LabStrategies=function(ui){
                 line("挂单未成交",m.unfilled)+line("日内停手跳过",m.stopped||0)+line("缺线中断 / 跳过",m.broken)+line("期末未完成",m.unfinished)+line("顺序不明",m.ambiguous)+line("成本合计",metricText(-m.cost,fmt(+m.cost)+" R")))}
             <div data-guard>${card("本轮结论",grid("stack",
                 f("reportVerdict","判断",["证据不足","继续观察","保留","否决"],x.verdict||"证据不足"),
-                field("依据和下一步",textArea("reportComment",x.comment,"哪些结果支持或挑战原假设？",3,2000)),
+                field("结论依据",textArea("reportComment",x.comment,"记录关键指标和后续计划",3,2000)),
                 busy("保存结论",async ok=>{
                     const result=await request("verdict",{...idOf(x),verdict:val("reportVerdict"),comment:val("reportComment")});
                     if(!ok())return;
@@ -261,5 +265,15 @@ globalThis.LabStrategies=function(ui){
             explain("检验范围与限制","缺线中断只记录次数，不跨缺口伪造成交。回撤按固定风险单位的已结算净 R 计算。未模型化资金费、盘口排队、仓位规模或市场冲击。此结果仅用于比较历史假设。"),
             ()=>grid("row",back(guard(()=>rulePage(r)),"冻结规则"),btn("派生版本",guard(()=>compose({parent:r})),"","plus")));
     }
-    return {home,compose};
+    async function resume(){
+        const {draft,rule,report:id}=state.context;
+        if(draft)return compose(draft);
+        const current=ruleOf(rule);
+        if(!current)return home();
+        if(!id||!listOf("report").some(row=>row.id===id))return rulePage(current);
+        const epoch=state.epoch;
+        const saved=await request("read",{id});
+        if(epoch===state.epoch)report(saved);
+    }
+    return {resume};
 };

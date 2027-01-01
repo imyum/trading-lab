@@ -11,10 +11,15 @@ async function reloadWorkbench(page){
     await enterWorkbench(page);
 }
 
-// Stay in this tab so that switching tools also exercises shared filters and drafts.
+// Use the same launcher and tab switch as the desktop client.
 async function openTool(page,name){
+    const tab=page.getByRole("tab",{name,exact:true});
+    if(await tab.count()){
+        await tab.click();
+        return page.getByRole("tab",{name,exact:true,selected:true}).waitFor();
+    }
     const home=page.locator("#launchpad");
-    if(!await home.isVisible())await page.evaluate(()=>go("new"));
+    if(!await home.isVisible())await page.keyboard.press("Control+t");
     await home.locator("#show-tools").click();
     await page.locator("#tool-drawer [data-tool]").filter({hasText:name}).click();
     await page.locator("#tool-drawer").waitFor({state:"hidden"});

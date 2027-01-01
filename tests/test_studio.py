@@ -151,9 +151,15 @@ class Studio(unittest.TestCase):
                 row = snap["orders"][0]
                 self.assertEqual(row["entry_time"], "2021-01-01T00:15:00")
                 self.assertEqual(row["inputs"]["exit_price"], raw.exit_price)
-                self.assertEqual(read("image/" + original.screenshots[0]),
-                                 store.screenshot_path(original.id, original.screenshots[0]).read_bytes())
-                self.assertTrue(read("thumb/" + original.screenshots[0]))
+                source = store.screenshot_path(original.id, original.screenshots[0])
+                self.assertEqual(read("image/" + original.screenshots[0]), source.read_bytes())
+                thumb = "thumb/" + original.screenshots[0]
+                with patch.object(Image, "open", wraps=Image.open) as decode:
+                    first = read(thumb)
+                    self.assertEqual(read(thumb), first)
+                    self.assertEqual(decode.call_count, 1)
+                Image.new("RGB", (40, 20), "blue").save(source, "PNG")
+                self.assertNotEqual(read(thumb), first)
                 self.assertEqual(json.loads(read("market"))["series"], {"BTC-USDT-SWAP": []})
                 with self.assertRaises(HTTPError) as rejected:
                     read("sync")
@@ -200,6 +206,9 @@ class Studio(unittest.TestCase):
                     post("save", **body)
                 post("delete", id=edited.id, revision=edited.updated_at)
                 self.assertEqual(store.list_trades(), [])
+                with self.assertRaises(HTTPError) as rejected:
+                    read(thumb)
+                self.assertIn("图片未关联", json.load(rejected.exception)["error"])
                 post("save", inputs=asdict(raw), removed=[],
                      images=[base64.b64encode(shot.getvalue()).decode()])
                 self.assertEqual(str(store.list_trades()[0].rates.maker_fee), "0.012")

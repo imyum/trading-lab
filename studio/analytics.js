@@ -18,7 +18,7 @@ function groups(a,fn) {
     }
     return result;
 }
-const chronology = (a,b) => a.end-b.end || Date.parse(a.created_at)-Date.parse(b.created_at) || a.id.localeCompare(b.id);
+const chronology = (a,b) => a.end-b.end || chronologyByCreation(a,b);
 const timed = rows => rows.filter(x=>x.end!=null).sort(chronology);
 function curve(rows,field="r"){
     let sum=0, high=0, start=0, active;
@@ -184,48 +184,66 @@ function compareGroups(rows,first,second,minimum,rankBy){
         .map(g=>({...g,avgCost:g.cost/g.n}))
         .sort((a,b)=>(b[rankBy]??-Infinity)-(a[rankBy]??-Infinity));
 }
-// Only outcomes known strictly before a new entry may affect that entry.
-function simulate(rows,rules={},annotate=false){
-    const ordered=rows.filter(x=>x.start!=null&&x.end!=null)
+function entryOrder(rows){
+    return rows.filter(x=>x.start!=null&&x.end!=null)
         .sort((a,b)=>a.start-b.start||chronologyByCreation(a,b));
-    const kept=[], skipped=[];
+}
+function simulate(rows,rules={},annotate=false){
+    const ordered=entryOrder(rows), kept=[], skipped=[];
     replayOrders(ordered,rules,annotate,(x,why)=>{
         if(why) skipped.push({...x,why});
         else kept.push(x);
     });
     return {ordered,kept,skipped};
 }
-// Manual replay and the search worker must make exactly the same entry decisions.
-function replayOrders(ordered,rules,annotate,visit){
-    const pending=[], counts=new Map(), daily=new Map();
-    let lossRun=0,last=null,pauseUntil=-Infinity;
-    for(const x of ordered){
-        while(pending.length&&pending[0].end<x.start){
-            last=pending.shift();
-            daily.set(last.close,(daily.get(last.close)||0)+last.r);
+// A rule may exclude an order but cannot change settlement order. Sort once
+// and reuse the same day slots and scratch space across all search candidates.
+function replayPlan(ordered){
+    const closes=ordered.map((_,i)=>i).sort((a,b)=>chronology(ordered[a],ordered[b]));
+    const days=new Map();
+    function slot(day){
+        if(!days.has(day))days.set(day,days.size);
+        return days.get(day);
+    }
+    const entry=ordered.map(x=>slot(x.day)), exit=ordered.map(x=>slot(x.close));
+    return {closes,entry,exit,accepted:new Array(ordered.length),
+        counts:new Uint32Array(days.size),daily:new Float64Array(days.size)};
+}
+function replayOrders(ordered,rules,annotate,visit,plan=replayPlan(ordered)){
+    const {closes,entry,exit,accepted,counts,daily}=plan;
+    counts.fill(0);daily.fill(0);
+    let next=0,lossRun=0,last=null,pauseUntil=-Infinity;
+    for(let i=0;i<ordered.length;i++){
+        const x=ordered[i],day=entry[i];
+        // An order closing at the entry time is still unknown. Every earlier
+        // close belongs to an entry already processed in this run.
+        while(next<closes.length&&ordered[closes[next]].end<x.start){
+            const j=closes[next++];
+            if(!accepted[j])continue;
+            last=accepted[j];
+            daily[exit[j]]+=last.r;
             lossRun=last.r<0?lossRun+1:0;
             if(rules.streak && lossRun>=rules.streak){
                 pauseUntil=last.end+rules.pause*MIN;
                 lossRun=0;
             }
         }
-        const count=counts.get(x.day)||0;
+        const count=counts[day];
         if(annotate) Object.assign(x,{nth:count+1,gap:last?(x.start-last.end)/MIN:null,
             prior:last?last.status:"首笔",precedingLosses:lossRun});
         let why="";
         if(rules.cap&&count>=rules.cap) why="达到当日上限";
-        else if(rules.loss&&(daily.get(x.day)||0)<=-rules.loss) why="当日已实现亏损";
+        else if(rules.loss&&daily[day]<=-rules.loss) why="当日已实现亏损";
         else if(x.start<pauseUntil) why="连亏冷静期";
         else if(rules.minPlan && !(x.planned_rr>=rules.minPlan)) why="计划盈亏比不足或缺失";
         else if(rules.method && x.entry_method!==rules.method) why="入场方式";
-        if(why){visit(x,why);continue;}
+        if(why){accepted[i]=null;visit(x,why,i);continue;}
         const scale=rules.cost??1;
         const diff=(1-scale)*x.cost;
         const y=scale===1?x:{...x,cost:x.cost*scale,r:x.r+diff,net:x.net+diff*x.risk};
-        visit(y,why);
-        pending.push(y);
-        pending.sort(chronology);
-        counts.set(x.day,count+1);
+        visit(y,why,i);
+        accepted[i]=y;
+        counts[day]++;
     }
 }
 function chronologyByCreation(a,b){return Date.parse(a.created_at)-Date.parse(b.created_at)||a.id.localeCompare(b.id);}
@@ -270,4 +288,4 @@ function excursion(x,market){
         bestPrice:+x.entry_price+sign*mfe*x.price_risk,worstPrice:+x.entry_price-sign*mae*x.price_risk,capture:ratio(x.grossR,mfe)};
 }
 if(typeof module!=="undefined")module.exports={costSummary,costBands,sideSummary,walletIndex,rangeSummary,streakRanges,
-    calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,replayOrders,normalize,excursion};
+    calendarWinRate,calendarTotals,annualSharpe,holding,stats,curve,split,compareGroups,simulate,entryOrder,replayPlan,replayOrders,normalize,excursion};

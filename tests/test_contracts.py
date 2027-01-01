@@ -142,6 +142,12 @@ class ContractTests(TestCase):
             fetch.reset_mock()
             self.assertEqual(self.j.update("sync", body), result)
             fetch.assert_not_called()
+        # Automatic refresh does not even read other contracts or adjacent days.
+        with patch("modules.server.candles", return_value=[]) as read:
+            delta = self.j.update("sync", dict(body, partial=True))
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[-2:], (inst, (start, start + DAY)))
+            self.assertEqual(delta, {"series": {inst: []}, "days": [(inst, start)], "errors": []})
         with self.assertRaises(ValueError):
             self.j.update("sync", {"days": [None]})
 

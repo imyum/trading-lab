@@ -26,7 +26,7 @@ test("All tiers and fixed 2.5 keep historical costs and report exact progress",(
     for(const list of Object.values(result.rankings))for(const x of list)assert.equal(x.p.minPlan,2.5);
 });
 test("All leaderboards match manual simulation, including overlapping and tied closes",()=>{
-    const rows=sample().reverse();
+    const rows=sample().reverse().map(Object.freeze);
     const {rankings,baseline,validation}=optimize(rows);
     assert.equal(baseline.n,64);
     const scores={"收益":x=>x.r,"回撤":x=>-x.dd,"均衡":x=>x.r-x.dd,"稳定性":x=>x.floor};

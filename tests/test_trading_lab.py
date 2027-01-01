@@ -106,6 +106,10 @@ class Persistence(unittest.TestCase):
         order = self.store.save_trade(data, images=(png(), png()))
         reopened = Storage(self.root)
         self.assertEqual(reopened.list_trades(), [order])
+        with patch.object(self.store, "_read_trades", wraps=self.store._read_trades) as parse:
+            self.store.list_trades().clear()
+            self.assertEqual(self.store.list_trades(), [order])
+            self.assertEqual(parse.call_count, 1)
         self.assertTrue(reopened.csv_path.read_bytes().startswith(b"\xef\xbb\xbf"))
         before = reopened.csv_path.read_bytes()
         path = reopened.screenshot_path(order.id, order.screenshots[0])
@@ -115,6 +119,7 @@ class Persistence(unittest.TestCase):
             replace(data, symbol="NEW.P"), original=order, removed=order.screenshots[:1],
         )
         self.assertEqual(edited.id, order.id)
+        self.assertEqual(self.store.list_trades(), [edited])
         self.assertEqual(edited.screenshots, order.screenshots[1:])
         self.assertEqual(edited.created_at, order.created_at)
         self.assertIn(before, [file.read_bytes() for file in reopened.backups.glob("*.csv")])

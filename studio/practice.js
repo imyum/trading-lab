@@ -8,14 +8,15 @@ globalThis.LabPractice=function(ui){
     const confidence=()=>select("confidence",[[0,"未评把握"],[1,"1 · 很低"],2,3,4,[5,"5 · 很高"]],0,"把握程度");
     const guarded=fn=>()=>{if(!state.dirty||confirm("当前输入还没有保存，确定离开？"))fn();};
     function home(){
-        const tab=state.tab,items=listOf(tab);
+        state.context.round=null;
+        const tab=state.context.tab||"practice",items=listOf(tab);
         render("决策训练",origin(),()=>{
-            const bar=`<div class="lab-tabs">${Object.keys(tabs).map(k=>btn(tabs[k],()=>{state.tab=k;home();},tab===k?"current":"")).join("")}</div>`;
+            const bar=`<div class="lab-tabs">${Object.keys(tabs).map(k=>btn(tabs[k],()=>{state.context.tab=k;home();},tab===k?"current":"")).join("")}</div>`;
             const pending=items.find(x=>!x.closed);
             if(tab==="decision")return bar+decisionList(items);
             const history=items.length?items.map(x=>`<div class="lab-history-row">
                 <div><strong>${esc(x.title)}</strong>${x.day?`　${esc(x.day)}`:""}<p>${esc(local(x.updated))}　·　${x.kind==="practice"?x.done+" / "+x.size+" 次选择":x.done+" 条观察"}</p></div>
-                <div class="row">${small(x.closed?"已完成":"进行中")}${resumeBtn(x)}${removeBtn(x,home)}</div></div>`).join(""):empty("完成第一轮后，可以在这里继续或回看。");
+                <div class="row">${small(x.closed?"已完成":"进行中")}${resumeBtn(x)}${removeBtn(x,home)}</div></div>`).join(""):empty("暂无训练记录");
             return bar+(tab==="practice"?intro(pending):shadowIntro(pending))+
                 card("训练记录",history,small(`${items.length} 轮`));
         });
@@ -34,28 +35,28 @@ globalThis.LabPractice=function(ui){
             const game=await request("practice");if(ok())open(game);
         },pending?"":"primary","play");
         return `<div class="lab-intro">
-            <div class="lab-intro-main"><span class="lab-kicker">01　/　隐藏原单</span>
-                <h2>同一段走势，今天还会做同样的决定吗？</h2>
-                <p>先只看挂单前的走势。选挂多、挂空、等待或放弃，最后一起揭晓。你可以先比较理由，再打开盈亏。</p>
+            <div class="lab-intro-main">
+                <h2>历史盲练</h2>
+                <p>只显示挂单前的行情。完成后对照原单，盈亏默认隐藏。</p>
                 <div class="row">${pending?resumeBtn(pending,`继续上一轮 · ${pending.done}/${pending.size}`,"primary"):""}${start}</div>
             </div>
-            <div class="lab-intro-side"><div class="lab-pattern" aria-hidden="true">${[1,2,3,4,5,6,7,8].map((n,i)=>`<span class="${pending&&i<pending.done?"filled":""}">0${n}</span>`).join("")}</div>
-                ${line("相似走势，原决定相反","最多 3 组")}${line("附近没有挂单记录","最多 2 段")}
-                <p>由本机历史生成。样本不足时改为短练。未记录的时段没有标准答案。</p>
+            <div class="lab-intro-side">
+                ${line("走势相近、挂单反向","最多 3 组")}${line("无挂单记录","最多 2 段")}
+                ${small("样本不足时减少题数。无记录的时段没有标准答案。")}
             </div></div>`;
     }
     function decisionList(items){
         const totals=actionsList.map(k=>[k,items.filter(x=>x.action===k).length]).filter(([,n])=>n);
-        return card("每一次决定",grid("stack",
-            '<p>也记下没有下单的时刻。主动放弃、受风险约束和没看到机会会分别保留。</p>',
+        return card("决策明细",grid("stack",
             grid("row",...totals.map(([a,n])=>pill(a+" "+n,actionClass(a)))),
             items.length?table(["发生时间","选择","理由 / 条件","把握","原单","操作"],[...items].sort((a,b)=>b.time-a.time).map(x=>
                     tr([local(x.time)+"<br>"+small([x.stage,x.source].filter(Boolean).join(" · ")),actionBadge(x.action),`<div class="lab-wrap">${esc(x.reason||x.condition||"—")}</div>`,x.confidence?x.confidence+"/5":"—",x.order?orderBtn(x.order):"—",
-                    grid("row",btn("查看 / 修改",()=>quick(orderBy(x.order),x),"flat"),removeBtn(x,home))])).join("")):empty("还没有独立决策记录。")
+                    grid("row",btn("查看 / 修改",()=>quick(orderBy(x.order),x),"flat"),removeBtn(x,home))])).join("")):empty("暂无记录。未下单的决策也可单独记录。")
         ),btn("新增记录",()=>quick(),"","plus"));
     }
     function open(x){
-        persist(x);state.tab=x.kind;
+        persist(x);
+        Object.assign(state.context,{tab:x.kind,round:x.id});
         if(x.kind==="practice"){if(x.closed)review(x);else question(x);}
         else if(x.closed)debrief(x);
         else replayDay(x);
@@ -69,14 +70,13 @@ globalThis.LabPractice=function(ui){
         render(x.title,`${symbol(x.inst)}  ·  盘面已匿名  ·  收盘价归零`,()=>
             `<div class="choice-progress">${Array.from({length:x.size},(_,i)=>`<div class="${i===n?"current":i<n?"done":""}">${String(i+1).padStart(2,"0")}</div>`).join("")}</div>
             <div class="lab-work"><div><div id="choice-chart"></div>
-                <div class="lab-caption">${small("价格相对最后收盘价，右侧是决策时点。只显示当时已收盘的分钟线。")}${small("滚轮缩放 · 拖动平移")}</div></div>
+                <div class="lab-caption">${small("决策时点在右侧，仅显示已收盘的分钟线。")}${small("滚轮缩放 · 拖动平移")}</div></div>
                 <div class="card choice-panel" data-guard>
-                <div class="lab-kicker">第 ${n+1} / ${x.size} 次选择</div>
-                <h2>你现在会怎么做？</h2>${choicePad()}
-                ${field("依据 · 可选",textArea("choiceReason","","是什么让你出手，或决定不做？",4))}
+                <h2>本次选择　${n+1} / ${x.size}</h2>${choicePad()}
+                ${field("依据 · 可选",textArea("choiceReason","","入场信号或观望原因",4))}
                 ${confidence()}
                 <button type="button" class="primary" id="lockAnswer" disabled>${n===x.size-1?"锁定并揭晓":"锁定，下一题"} <kbd>Enter</kbd></button>
-                <p>按 1–4 选择，回车锁定。每题锁定后保存，整轮结束前不显示原决定。</p>
+                <p>锁定后自动保存，本轮结束后显示原单。</p>
                 </div></div>`,()=>grid("row",back(guarded(home),"稍后继续"),pill("隐藏结果")),{cls:"lab-questions"});
         chartAt("#choice-chart",{series:x.chart,span:72});
         const lock=$("#lockAnswer");
@@ -126,7 +126,7 @@ globalThis.LabPractice=function(ui){
             stats(...["一致","反向","暂不做","无记录"].map((label,j)=>stat(label,counts.filter(z=>z===label).length,["和原单同向","和原单相反","原来有单，这次等或放弃","附近没有原单"][j])))+
             `<div class="between"><div class="lab-tabs lab-pairs">${sets.map((g,i)=>`<button type="button" data-pair="${i}">${g.pair?"配对 "+String.fromCharCode(64+g.pair):"第 "+(g.indices[0]+1)+" 题"}</button>`).join("")}</div><button type="button" id="showMoney">查看原单盈亏</button></div>
             <div id="pairBoard"></div><div id="pairContext"></div>`+
-            card("逐题核对",table(["题号","决策时间","你这次","当时","对照","本次依据","原单"],x.cards.map((c,i)=>
+            card("逐题核对",table(["题号","决策时间","本次选择","原决策","对照","本次依据","原单"],x.cards.map((c,i)=>
                 tr([String(i+1).padStart(2,"0"),local(c.time),actionBadge(x.answers[i].action),actionBadge(c.original?.action||"无记录"),counts[i],`<div class="lab-wrap">${esc(x.answers[i].reason||"—")}</div>`,c.original?orderBtn(c.original.order):"—"])).join("")))+
             reflection(x),()=>grid("row",back(guarded(home),"训练记录"),btn("导出复盘",()=>exportRound(x))));
         const board=$("#pairBoard");
@@ -139,8 +139,8 @@ globalThis.LabPractice=function(ui){
                 const c=x.cards[i],a=x.answers[i],o=c.original;
                 return `<div class="pair-pane"><div class="between"><strong>第 ${i+1} 题　${esc(when(c.time))}</strong>${pill(counts[i])}</div>
                     <div id="pair-${i}"></div><div class="pair-facts">
-                    <div>${small("这一次")}${actionBadge(a.action)}<span>${esc(a.reason||"没有写理由")}</span></div>
-                    <div>${small("当时")}${actionBadge(o?.action||"无记录")}<span>${o?esc([o.method,...o.tags].filter(Boolean).join(" · ")||"未填方法"):"前后 30 分钟都没有挂单记录，无法推定是否看过。"}</span></div>
+                    <div>${small("本次选择")}${actionBadge(a.action)}<span>${esc(a.reason||"—")}</span></div>
+                    <div>${small("原决策")}${actionBadge(o?.action||"无记录")}<span>${o?esc([o.method,...o.tags].filter(Boolean).join(" · ")||"—"):"前后 30 分钟内无挂单记录"}</span></div>
                     ${o&&reveal?`<div>${small("原单结果")}${rText(o.r)}<span>${esc([o.status,o.grade,o.mistake,o.note].filter(Boolean).join(" · "))}</span></div>`:""}
                     </div></div>`;
             }).join("");
@@ -156,19 +156,26 @@ globalThis.LabPractice=function(ui){
         $("#showMoney").onclick=()=>{reveal=!reveal;drawPair();};
         drawPair();
     }
-    function reflection(x){
+    function reflection(x,hasFeedbackEdits=()=>false){
         async function save(ok,next){
-            const updated=await request("reflection",{...idOf(x),reflection:val("labHypothesis")});
-            if(!ok())return;
-            Object.assign(x,updated);state.dirty=false;persist(x);
+            const reflection=val("labHypothesis");
+            async function commit(){
+                const updated=await request("reflection",{...idOf(x),reflection});
+                if(!ok())return false;
+                Object.assign(x,updated);persist(x);
+                const changed=val("labHypothesis")!==reflection;
+                state.dirty=changed||hasFeedbackEdits();
+                return !changed;
+            }
             if(next){
                 const end=x.kind==="shadow"?x.day:stampDate(Math.max(...x.cards.map(c=>c.time)));
-                research(x.reflection,x.id,end);
-            }else toast("已保存本轮思考");
+                return research(reflection,x.id,end,commit);
+            }
+            if(await commit())toast("已保存本轮思考");
         }
-        return `<div data-guard>${card("下一轮只验证一个变化",grid("stack",
-            textArea("labHypothesis",x.reflection,"哪一个当时能看到的条件，可能解释这些分歧？",3,2000),
-            row(small("文字保留作假设，推演只使用你确认的参数。"),grid("row",busy("保存想法",ok=>save(ok,false),""),busy("带到策略研究",ok=>save(ok,true))))))}</div>`;
+        return `<div data-guard>${card("本轮复盘",grid("stack",
+            textArea("labHypothesis",x.reflection,"记录判断差异和待验证条件",3,2000),
+            row(small("模拟仅使用已确认的参数。"),grid("row",busy("保存想法",ok=>save(ok,false),""),busy("带到策略研究",ok=>save(ok,true))))))}</div>`;
     }
     function exportRound(x){
         const summary=[x.title+" · "+symbol(x.inst),...x.cards.map((c,i)=>[i+1,local(c.time),x.answers[i].action,x.answers[i].reason,
@@ -181,9 +188,9 @@ globalThis.LabPractice=function(ui){
     function shadowIntro(pending){
         const start=dayAfter(latest());
         return `<div class="lab-intro">
-            <div class="lab-intro-main"><div class="lab-kicker">02　/　独立回放</div>
-                <h2>让模型先写下选择，你照常看盘。</h2>
-                <p>模型只读所选日之前的订单和每个时点之前的分钟线。你可以在这里逐步回放，也可以继续用 TradingView，录完当天订单再回来对照。</p>
+            <div class="lab-intro-main">
+                <h2>单日回放</h2>
+                <p>候选时点仅使用此前交易日的订单和各时点前的分钟线。跟练结束后与当日订单对照。</p>
                 <div class="row lab-date-row">${field("跟练日 · "+esc(db.settings.time_zone),inputDate("shadowDay",start))}
                     ${field("每日候选上限",select("shadowBudget",[2,3,4,6,8,12].map(n=>[n,n+" 次"]),6,"每日候选上限"))}
                     ${busy("开始静默跟练",async ok=>{
@@ -193,10 +200,10 @@ globalThis.LabPractice=function(ui){
                 <small id="coverageInfo"></small>
                 ${pending?resumeBtn(pending,"继续 "+pending.day+" 的跟练","flat"):""}
             </div>
-            <div class="lab-intro-side"><strong>候选如何产生</strong>
-                <p>每 15 分钟看一次，找出此前最相似的最多 17 单。同向占比达到 80% 才候选，每 <span id="blockHours">4</span> 小时最多取第一次。对照方法在每段开头只用 15 分钟区间中点判断方向。</p>
-                ${explain("反馈如何影响下一轮","此前至少有 3 次明确选择时，若最相似的最多 5 条反馈中至少三分之二是等待或放弃，则跳过该候选。没注意、没看盘、记不清和风险受限不会记作拒绝。只模拟你的习惯，票数与盈利概率无关。")}
-                ${small("补齐会按需向 OKX 获取公开分钟线，本地订单不会上传。")}</div></div>`;
+            <div class="lab-intro-side"><strong>候选条件</strong>
+                <p>每 15 分钟匹配最多 17 笔相似订单。同向占比 ≥ 80%，每 <span id="blockHours">4</span> 小时只取首个候选。</p>
+                ${explain("对照与反馈规则","对照组在每段开头按 15 分钟区间中点判断方向。已有至少 3 次明确选择时，若最相似的最多 5 条反馈中至少三分之二为等待或放弃，则跳过该候选。没注意、没看盘、记不清和风险受限不计为拒绝。同向占比与盈利概率无关。")}
+                ${small("按需获取 OKX 公开分钟线，不上传订单。")}</div></div>`;
     }
     function replayDay(x){
         const end=x.time+86400000;
@@ -209,17 +216,17 @@ globalThis.LabPractice=function(ui){
                 ${select("shadowSpeed",[[1,"1m / 步"],[5,"5m / 步"],[15,"15m / 步"]],5,"回放步长")}
                 <button id="shadowAuto" type="button">自动推进</button></div></div>
                 <progress id="shadowProgress" max="1440" value="0"></progress>
-                ${small("时间指向下一根尚未开始的分钟线。只向前推进，避免看过答案再回到过去。")}</div>
+                ${small("时间指向下一根分钟线，仅可向前推进。")}</div>
             </div><div class="card choice-panel" data-guard>
-                <span class="lab-kicker">候选已封存</span><h2>此刻的判断</h2>
+                <h2>当前决策</h2>
                 ${field("你的选择",select("shadowAction",actionsList,"等待","你的选择"))}
                 ${field("依据 · 可选",textArea("shadowNote","","信号、顾虑或忽略的原因",4))}
                 <button type="button" class="primary" id="shadowSave">记录此刻</button>
                 <span id="shadowCount"></span>
-                ${small("这里记录判断，不会创建订单。你也可以去订单管理录单，然后从训练记录里继续。")}
+                ${small("记录决策不会创建订单。")}
                 ${busy("结束并对照",async ok=>{
                     pause();
-                    if(!confirm("确认已经看完这一天？结束后将展示模型选点和当天订单，本轮不能再回放。"+(state.dirty?"未记录的输入会丢失。":"")))return;
+                    if(!confirm("结束跟练并查看对照？结束后无法继续回放。"+(state.dirty?"未记录的输入会丢失。":"")))return;
                     const result=await request("finish",idOf(x));if(ok())open(result);
                 },"","compare")}</div></div><div id="shadowLog"></div>`,
             ()=>grid("row",back(guarded(home),"稍后继续"),pill("隐藏候选")));
@@ -274,7 +281,7 @@ globalThis.LabPractice=function(ui){
     function debrief(x){
         const picks=x.slots.filter(s=>!s.control),covered=picks.filter(s=>s.actual),matched=covered.filter(s=>s.actual.action===s.action);
         const actual=covered.length+x.other.length;
-        let selected=0,chart;
+        let selected=0,chart,edited=false;
         const at=t=>zoneTime(t,x.zone);
         const comparison=()=>{
             if(!x.baseline)return "";
@@ -282,7 +289,7 @@ globalThis.LabPractice=function(ui){
                 const met=slots.filter(s=>s.actual),agree=met.filter(s=>s.actual.action===s.action);
                 return tr([label,slots.length+" / "+x.budget,met.length,agree.length,ratio(agree.length,slots.length),ratio(agree.length,actual)]);
             };
-            return card("同一候选上限下的表现",table(["方法","使用额度","窗口内有单","有单且同向","同向 / 候选","同向 / 当天订单"],
+            return card("候选方法对照",table(["方法","使用额度","窗口内有单","有单且同向","同向 / 候选","同向 / 当天订单"],
                 tally("历史近邻",picks)+tally("固定时点 · 15m 中点",x.baseline))+
                 `<p>每 ${24/x.budget} 小时最多一次。固定时点在每段开始判断，近邻可不出手。单日不足以判断方法优劣。</p>
                 <details class="lab-info"><summary>封存信息与固定时点</summary>
@@ -295,13 +302,19 @@ globalThis.LabPractice=function(ui){
             (x.repeats||x.priorOrders?.length?`<div class="lab-warning">${x.repeats?"该日已练过 "+x.repeats+" 轮。":""}${x.priorOrders?.length?"本轮开始前已有 "+x.priorOrders.length+" 笔当日挂单。":""}按历史复查解读，和首次观察分开。</div>`:"")+
             `<div class="lab-work">
                 <div class="stack"><div id="feedback-chart"></div><div id="slotFacts"></div></div>
-                <div class="card stack"><h2>回看每个时点</h2><div id="slotList"></div>
+                <div class="card stack"><h2>时点明细</h2><div id="slotList"></div>
                 <div id="feedbackForm">${field("实际关注情况",select("feedbackAction",["未标注",...actionsList],"未标注","实际关注情况"))}
-                ${field("补充原因",textArea("feedbackNote","","当时还需要什么条件？",2))}
+                ${field("补充原因",textArea("feedbackNote","","信号或缺少的条件",2))}
                 ${busy("保存反馈",async ok=>{
                     if(val("feedbackAction")==="未标注")throw Error("请选择实际关注情况。");
-                    const data=await request("feedback",{...idOf(x),index:selected,action:val("feedbackAction"),reason:val("feedbackNote")});
-                    if(!ok())return;Object.assign(x,data);persist(x);mark(false);paint(selected);toast("反馈已保留，下一轮会使用已知选择。");
+                    const index=selected,action=val("feedbackAction"),reason=val("feedbackNote");
+                    const data=await request("feedback",{...idOf(x),index,action,reason});
+                    if(!ok())return;
+                    Object.assign(x,data);persist(x);
+                    if(index===selected&&action===val("feedbackAction")&&reason===val("feedbackNote")){
+                        mark(false);paint(selected);
+                    }
+                    toast("反馈已保存");
                 })}</div></div>
             </div>`+
             comparison()+card("候选之外的订单",x.other.length?table(["挂单时间","方向","原单"],x.other.map(r=>tr([at(r.time),actionBadge(r.action),orderBtn(r.order)])).join("")):empty("没有其余挂单。"),
@@ -309,10 +322,9 @@ globalThis.LabPractice=function(ui){
                     if(state.dirty&&!confirm("还未保存的输入会丢失。继续重新核对？"))return;
                     const next=await request("reconcile",idOf(x));if(ok())open(next);
                 },"","sync"))+
-            (x.observations.length?card("你在回放里记下的决定",table(["时间","选择","依据"],x.observations.map(o=>tr([at(o.time),actionBadge(o.action),`<div class="lab-wrap">${esc(o.reason)}</div>`])).join(""))):"")+
+            (x.observations.length?card("回放决策",table(["时间","选择","依据"],x.observations.map(o=>tr([at(o.time),actionBadge(o.action),`<div class="lab-wrap">${esc(o.reason)}</div>`])).join(""))):"")+
             explain("候选、对照与订单如何匹配","从候选起的 15 分钟内只配对第一张同合约挂单，其他订单全部列出。固定对照时刻不计为模型候选。没有挂单无法判断用户有无看到，明确等待或放弃才用于减少类似提示。核对订单不会重算原模型。")+
-            reflection(x),()=>back(guarded(home),"训练记录"));
-        let edited=false;
+            reflection(x,()=>edited),()=>back(guarded(home),"训练记录"));
         function mark(modified){
             edited=modified;state.dirty=modified||val("labHypothesis")!==x.reflection;
         }

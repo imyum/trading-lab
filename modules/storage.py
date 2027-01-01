@@ -29,6 +29,11 @@ IMAGE_FORMATS = {"PNG", "JPEG", "WEBP", "GIF", "BMP"}
 _lock = RLock()
 
 
+def file_version(path: Path) -> tuple[int, ...]:
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+
+
 def atomic_write(path: Path, contents: bytes) -> None:
     # Replace from the same directory so a failed write leaves the old file intact.
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".write-", delete=False) as stream:
@@ -83,6 +88,7 @@ class Storage:
         self.settings_path = root / "settings.json"
         self.backups = root / "backups"
         self.screenshots = root / "screenshots"
+        self._trade_cache = None
         with _lock:
             self.backups.mkdir(parents=True, exist_ok=True)
             self.screenshots.mkdir(parents=True, exist_ok=True)
@@ -133,6 +139,36 @@ class Storage:
             self._write_settings(replace(settings, used_symbols=self.read_settings().used_symbols))
 
     def list_trades(self) -> list[Trade]:
+        # Callers edit the list. The parsed trades and their fields are immutable.
+        trades, _ = self._order_snapshot()
+        return list(trades)
+
+    def linked_screenshot(self, uid: str, name: str) -> Path:
+        rel = uid + "/" + name
+        _, linked = self._order_snapshot()
+        if rel not in linked:
+            raise ValueError("图片未关联")
+        return self.screenshot_path(uid, rel)
+
+    def _order_snapshot(self) -> tuple[tuple[Trade, ...], frozenset[str]]:
+        with _lock:
+            try:
+                version = file_version(self.csv_path)
+                if self._trade_cache and self._trade_cache[0] == version:
+                    return self._trade_cache[1]
+                self._trade_cache = None
+                trades, current_format = self._read_trades()
+                if version != file_version(self.csv_path):
+                    raise ValueError("读取期间 trades.csv 已更新，请重试。")
+            except OSError as exc:
+                raise ValueError(f"无法读取 trades.csv（{exc}）") from exc
+            snapshot = tuple(trades), frozenset(name for trade in trades for name in trade.screenshots)
+            # Legacy rows also depend on review-v2.json until migration commits.
+            if current_format:
+                self._trade_cache = version, snapshot
+            return snapshot
+
+    def _read_trades(self) -> tuple[list[Trade], bool]:
         trades = []
         seen = set()
         line = 1
@@ -179,7 +215,7 @@ class Storage:
                     seen.add(trade_id)
         except (OSError, ValueError, csv.Error) as exc:
             raise ValueError(f"无法读取 trades.csv，第 {line} 行（{exc}）") from exc
-        return trades
+        return trades, header == CSV_KEYS
 
     def _write_trades(self, trades: list[Trade]) -> None:
         stream = StringIO(newline="")
@@ -193,6 +229,7 @@ class Storage:
                 "screenshots": json.dumps(trade.screenshots, ensure_ascii=False),
             })
         atomic_write(self.csv_path, stream.getvalue().encode("utf-8-sig"))
+        self._trade_cache = None
 
     def _backup(self, now: datetime) -> None:
         name = f"trades-{now:%Y%m%dT%H%M%S%f}-{uuid4().hex}.csv"

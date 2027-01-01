@@ -1,6 +1,6 @@
 "use strict";
 globalThis.ResearchUI = (function ResearchUI(){
-    const state={inst:"",tab:"practice",index:[],epoch:0,charts:[],handle:null,dirty:false,where:null};
+    const state={inst:"",context:{},index:[],epoch:0,charts:[],handle:null,dirty:false};
     const actionsList=["挂多","挂空","等待","放弃","风险受限","没注意","没看盘","记不清"];
     const handles=k=>["training","portrait","strategies"].includes(k);
     const request=(op,data={})=>api("study",{op,inst:state.inst,...data});
@@ -41,7 +41,7 @@ globalThis.ResearchUI = (function ResearchUI(){
     }
     function leave(){
         if(state.dirty&&!confirm("还有未保存的内容。离开并放弃这些更改？"))return false;
-        cleanup();state.where=null;
+        cleanup();
         return true;
     }
     function closeReady(){
@@ -50,14 +50,15 @@ globalThis.ResearchUI = (function ResearchUI(){
         state.dirty=false;overlayDirty=false;return true;
     }
     function render(title,sub,body,top=heading,opts={}){
-        cleanup();state.where=view;
-        scope="page";actions.page.clear();desktopTabs.render(view);
+        cleanup();
+        scope="page";actions.page.clear();
         pageHeading(title,sub,typeof top==="function"?top():top);
         page.innerHTML=`<div class="research ${opts.cls||""}">${body()}</div>`;
         const choice=$("#studyInstrument");
         if(choice)choice.onchange=()=>{
             if(!leave()){choice.value=state.inst;return;}
-            state.inst=choice.value;mount(view);
+            Object.assign(state.context,{inst:choice.value,round:null,count:undefined,draft:null,rule:null,report:null});
+            mount(view);
         };
         if(!opts.stay)window.scrollTo(0,0);
         listen(page,"input",ev=>{if(ev.target.closest("[data-guard]"))state.dirty=true;});
@@ -80,12 +81,6 @@ globalThis.ResearchUI = (function ResearchUI(){
         const items=await request("index");
         if(epoch!==state.epoch)return false;
         state.index=items;return true;
-    }
-    function change(key,fn){
-        if(state.dirty&&!confirm("离开会放弃尚未保存的输入，继续吗？"))return;
-        if(zoom.open)zoom.close();
-        if(panel.open)panel.close();
-        view=key;fn();
     }
     function openOrder(id){
         const x=orderBy(id);
@@ -136,7 +131,7 @@ globalThis.ResearchUI = (function ResearchUI(){
         ]);
         const largest=fields.sort((u,v)=>v.diff-u.diff)[0];
         const value=(field,n)=>field.momentum?metricText(n,pct(n)):pct(n);
-        return `<details class="lab-info pair-difference"><summary>标准化差异最大的是 ${largest.name}　·　左 ${value(largest,largest.left)}　右 ${value(largest,largest.right)}</summary>
+        return `<details class="lab-info pair-difference"><summary>最大标准化差异 · ${largest.name}　左 ${value(largest,largest.left)}　右 ${value(largest,largest.right)}</summary>
             ${table(["盘面条件","左图","右图"],fields.map(x=>tr([x.name,value(x,x.left),value(x,x.right)])).join(""))}
             <p>动量为净位移除以振幅，位置为收盘在区间中的百分位。按各自取值范围归一化后比较。差异只用来提出假设。</p></details>`;
     }
@@ -154,17 +149,17 @@ globalThis.ResearchUI = (function ResearchUI(){
         const inst=item?.inst||x?.instrument||state.inst;
         const t=item?.time??(x&&replay?.x.id===x.id?replay.until:null)??x?.start??toLocalTime(latest()+"T12:00");
         const chosen=item?.action||(x?(x.direction==="做多"?"挂多":"挂空"):"等待");
-        openOverlay(item?"编辑决策":x?"记录这笔订单的决策":"记录一次决策",()=>grid("stack",
-            row(small(symbol(inst)+" · "+db.settings.time_zone),small(x?"关联订单 #"+x.serial:"独立记录，允许没有订单")),
-            grid("duo",field("做决定的时间",inp("decTime",local(t).replace(" ","T"),"datetime-local")),
+        openOverlay(item?"编辑决策":x?"记录订单决策":"新增决策",()=>grid("stack",
+            row(small(symbol(inst)+" · "+db.settings.time_zone),small(x?"关联订单 #"+x.serial:"独立记录")),
+            grid("duo",field("决策时间",inp("decTime",local(t).replace(" ","T"),"datetime-local")),
                 field("当时的选择",select("decAction",actionsList,chosen,"当时的选择"))),
             grid("duo",field("事件",select("decStage",["观察","挂单","确认成交","移动止损","撤单","主动离场"],item?.stage||"观察","事件")),
                 field("记录来源",select("decSource",["当时记录","回忆补录","揭晓后复盘"],item?.source||(x?"回忆补录":"当时记录"),"记录来源"))),
-            grid("duo",field("观察方法 · 可选",inp("decMethod",item?.method||"","text",'maxlength="120" placeholder="写自己的说法即可"')),
+            grid("duo",field("观察方法 · 可选",inp("decMethod",item?.method||"","text",'maxlength="120"')),
                 field("把握程度",select("decConfidence",[[0,"未评"],[1,"1 · 很低"],2,3,4,[5,"5 · 很高"]],item?.confidence||0,"把握程度"))),
-            field("看到了什么",textArea("decReason",item?.reason,"当时看见的信号，或没做这笔的原因")),
-            field("满足什么条件才行动",textArea("decCondition",item?.condition,"例如等下一根收盘确认",2)),
-            field("什么情况说明判断失效",textArea("decInvalid",item?.invalid,"可留空",2))),
+            field("决策依据",textArea("decReason",item?.reason,"盘面信号或观望原因")),
+            field("触发条件",textArea("decCondition",item?.condition,"例如，下一根 K 线收盘确认",2)),
+            field("失效条件",textArea("decInvalid",item?.invalid,"可留空",2))),
             ()=>small("只存本机研究档案")+busy("保存决策",async ok=>{
                 const time=toLocalTime(val("decTime"));
                 if(!Number.isFinite(time))throw Error("请选择做决定的时间");
@@ -174,7 +169,7 @@ globalThis.ResearchUI = (function ResearchUI(){
                 if(!ok())return;
                 state.index=[data,...state.index.filter(d=>d.id!==data.id)];zoom.close();
                 if(panel.open&&x)orderDecisions(x);
-                else if(view==="training"&&state.tab==="decision"&&!state.dirty)practice.home();
+                else if(view==="training"&&state.context.tab==="decision"&&!state.dirty)practice.home();
                 toast("决策已保存");
             }));
     }
@@ -209,7 +204,7 @@ globalThis.ResearchUI = (function ResearchUI(){
             const result=await request("fetch",{from:val(a),to:val(b),zone:timeZone||db.settings.time_zone});
             if(ok()){
                 $("#coverageInfo")?.refresh?.();toast("本地已有 "+result.n.toLocaleString()+" 根分钟线");
-                const next=await api("market");setMarket(next);for(const x of all)updateExcursion(x);
+                await refreshMarket();
             }
         },"","sync");
     }
@@ -229,40 +224,69 @@ globalThis.ResearchUI = (function ResearchUI(){
             state.index=state.index.filter(r=>r.id!==row.id);done();
         },"flat notice");
     }
-    async function single(x){
+    // Confirm before creating a practice record or saving a reflection. An
+    // ordinary tab visit never takes this path and never resets a task.
+    function acceptTask(key,current,next){
+        if(!handles(key))return true;
+        const draft=current.draft, incoming=next.draft;
+        const different=current.inst&&current.inst!==next.inst ||
+            current.round&&current.round!==next.round || current.rule || current.report ||
+            draft&&(!incoming || draft.manual || draft.parent ||
+                ["thesis","source","until"].some(k=>(draft[k]||"")!==(incoming[k]||"")));
+        return !different || confirm(nav[key]+"中已有其他任务。切换到新任务？");
+    }
+    async function single(x,button){
         if(!x.instrument||!x.start)return toast("这笔订单没有可用的合约或挂单时间。");
         if(view==="training"&&state.dirty)return toast("请先保存当前输入，再重新判断。");
-        if($("#note")&&$("#note").value!==x.inputs.note&&!confirm("复盘笔记有未保存的更改。放弃更改，重新判断？"))return;
-        const obj=await request("practice",{inst:x.instrument,order:x.id});
-        if(!panel.open||replay&&replay.x.id!==x.id)return;
-        state.inst=x.instrument;state.tab="practice";
-        await refresh();change("training",()=>practice.open(obj));
+        button.disabled=true;
+        try{
+            return await desktopTabs.openPage("training",{inst:x.instrument},{
+                async prepare(context){
+                    const round=await request("practice",{inst:x.instrument,order:x.id});
+                    if(!panel.open||!button.isConnected||zoom.open)return false;
+                    context.round=round.id;
+                    panel.close();
+                    return true;
+                }
+            });
+        }finally{button.disabled=false;}
     }
-    function research(thesis="",source="",until){
-        change("strategies",()=>strategies.compose({thesis,source,until}));
+    function research(thesis="",source="",until,prepare){
+        return desktopTabs.openPage("strategies",{inst:state.inst,draft:{thesis,source,until}},{prepare});
     }
     function drill(){
-        change("training",()=>{state.tab="practice";practice.home();});
+        return desktopTabs.openPage("training",{inst:state.inst});
     }
     const ui={state,actionsList,request,idOf,persist,listOf,orderBy,symbol,stampDate,dayAfter,latest,ratio,rText,actionClass,actionText,actionBadge,small,select,
-        inputDate,textArea,back,explain,stat,stats,pick,heading,origin,when,render,listen,chartAt,busy,refresh,change,openOrder,orderBtn,
+        inputDate,textArea,back,explain,stat,stats,pick,heading,origin,when,render,listen,chartAt,busy,openOrder,orderBtn,
         openOverlay,overlayChart,linkPair,compareContext,quick,fetchBtn,coverageFields,zoneOffset,removeBtn,research,drill};
     const practice=LabPractice(ui),portrait=LabPortrait(ui),strategies=LabStrategies(ui);
     async function mount(key){
+        const context=desktopTabs.context, y=desktopTabs.scrollTop;
+        state.context=context;
+        state.inst=context.inst||state.inst;
         if(!state.inst||!db.contracts[state.inst.split("-")[0]]){
             const preferred=all.find(x=>x.symbol===db.settings.default_symbol&&x.instrument);
             state.inst=preferred?.instrument||all.find(x=>x.instrument)?.instrument||"BTC-USDT-SWAP";
         }
+        context.inst=state.inst;
         render(nav[key],origin(),()=>empty("正在整理本地记录…"),()=>pick());
         const epoch=state.epoch;
         try{
             if(!await refresh())return;
-            if(key==="training")practice.home();
-            else if(key==="portrait")await portrait.home();
-            else strategies.home();
+            if(key==="training"){
+                // Fetch the current revision, never retain charts in tab state.
+                if(context.round&&state.index.some(item=>item.id===context.round)){
+                    const round=await request("read",{id:context.round});
+                    if(epoch!==state.epoch)return;
+                    practice.open(round);
+                }else practice.home();
+            }else if(key==="portrait")await portrait.home(context.count);
+            else await strategies.resume();
+            if(y&&context===desktopTabs.context)window.scrollTo(0,y);
         }catch(err){
             if(epoch===state.epoch)render(nav[key],origin(),()=>card("无法打开研究档案",empty(esc(err.message)),btn("重试",()=>mount(key))));
         }
     }
-    return {handles,leave,mount,single,related:portrait.related,quick,orderDecisions,closeReady};
+    return {handles,leave,mount,single,acceptTask,related:portrait.related,quick,orderDecisions,closeReady};
 })();
