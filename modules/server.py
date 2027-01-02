@@ -18,6 +18,7 @@ from PIL import Image
 
 from .calculations import calculate
 from .diary import Diary
+from .entry_study import EntryStudy
 from .contracts import (base_code, change_contracts, fetch_watchlist, instrument,
                         merge_watchlist, read_contracts, registry, watchlist_id, watchlist_url)
 from .market import DAY, candles, required_days
@@ -35,10 +36,12 @@ STATIC = {
         "splash.js", "strategies.js", "trade-image.js", "vue.runtime.global.prod.js", "wallet.js",
         "desktop.js", "launcher.js", "launcher-drag.js", "overview.js", "layout.js", "symbols.js", "previews.js",
         "controls.js", "workspace.js", "dialogs.js", "preferences.js", "splash-chart.js", "homepage.js",
+        "entry.js", "entry-report.js", "ladder.js",
     ), "text/javascript; charset=utf-8"),
     **dict.fromkeys((
         "studio.css", "diary.css", "research.css", "quill.snow.css", "desktop.css",
         "workspace.css", "dialogs.css", "layout.css", "preferences.css", "homepage.css",
+        "entry.css", "ladder.css",
     ), "text/css; charset=utf-8"),
     "brand.svg": "image/svg+xml; charset=utf-8",
     "trading-lab.ico": "image/x-icon",
@@ -139,6 +142,7 @@ class Journal:
         self.watchlist_lock = Lock()
         self.closing = Event()
         self.research = Research(self)
+        self.entry_study = EntryStudy(self)
         self.progress = ""
 
     def read_columns(self):
@@ -213,6 +217,8 @@ class Journal:
                 self.sync_lock.release()
 
     def update(self, action, body):
+        if action == "entry-study":
+            return self.entry_study.request(body)
         if action == "study":
             return self.research.request(body)
         if action == "sync-watchlist":
@@ -417,6 +423,8 @@ def local_server(data, cache=None):
         finally:
             server.journal.closing.set()
             server.shutdown()
+            with server.journal.entry_study.lock:
+                pass
             with server.journal.research.lock:
                 pass
             with server.journal.lock:

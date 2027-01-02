@@ -105,11 +105,21 @@ def candles(cache: Path, days, sync=False, closing=None, inst=INSTRUMENT, window
             continue
         path = cache / f"{inst}-1m-{day}.json"
         try:
-            rows = json.loads(path.read_text("utf-8")) if path.exists() else []
-            if not isinstance(rows, list) or not all(valid_candle(r, day) for r in rows):
-                rows = []
-            rows = sorted({r[0]: r for r in rows}.values())
-        except (ValueError, OSError, OverflowError):
+            rows = json.loads(path.read_text("utf-8"))
+            if not isinstance(rows, list):
+                raise ValueError("分钟线文件格式异常")
+            # A bad bar after a local-midnight cutoff must not hide the training
+            # portion of the same UTC file. Reads can retain the valid minutes.
+            valid = [r for r in rows if valid_candle(r, day)]
+            if sync and len(valid) != len(rows):
+                raise ValueError("分钟线文件格式异常")
+            rows = sorted({r[0]: r for r in valid}.values())
+        except FileNotFoundError:
+            rows = []
+        except (ValueError, OSError, OverflowError) as exc:
+            # Never overwrite a whole day with a partial fetch after a failed read.
+            if sync:
+                raise ValueError(f"{inst} 分钟线缓存读取失败，已保留原文件。") from exc
             rows = []
         available = {r[0] for r in rows}
         missing = [t for t in range(start, end, MINUTE) if t not in available] if sync else []
@@ -121,7 +131,8 @@ def candles(cache: Path, days, sync=False, closing=None, inst=INSTRUMENT, window
                     return results
                 combined[row[0]] = row
             rows = sorted(combined.values())
-            atomic_write(path, json.dumps(rows, separators=(",", ":")).encode())
+            if rows:
+                atomic_write(path, json.dumps(rows, separators=(",", ":")).encode())
 
         results.extend(row for row in rows if start <= row[0] < end)
     return results

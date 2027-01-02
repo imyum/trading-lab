@@ -2,6 +2,8 @@
 
 function createControls({act,esc,uniq}) {
     const icons={
+        entry:"M4 5v4m0 7v4M2 9h4v7H2zM11 2v3m0 5v2M9 5h4v5H9zM18 4v3M20 15a5 5 0 1 1-10 0 5 5 0 0 1 10 0M19 19l3 3",
+        ladder:"M2 19h5v-5h5V9h5V4h5M3 11l8-8M5 3h6v6",
         training:"M12 2a10 10 0 1 0 10 10M12 7a5 5 0 1 0 5 5M12 12l8-8m-4-1v5h5",
         portrait:"M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21a8 7 0 0 1 16 0M18 12l2 2 3-4",
         strategies:"M4 3v15a2 2 0 0 0 2 2h15M8 15l4-5 4 2 5-8m-5 0h5v5",

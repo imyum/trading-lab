@@ -14,9 +14,9 @@ const { TL_EXE, TL_SHOTS } = process.env;
 const captures = new Set(TL_SHOTS ? (process.env.TL_CAPTURE || "updates,splash-falling,failed").split(",") : []);
 const tools = {
     home:"复盘总览", market:"行情回放", calendar:"交易日历", gallery:"截图复盘", diary:"心得日记",
-    training:"决策训练", portrait:"个人画像", strategies:"策略研究", risk:"回撤与成本",
-    compare:"分组对照", behavior:"交易习惯", lab:"规则实验", orders:"订单管理",
-    contracts:"合约管理", wallet:"钱包记录", homepage:"主页",
+    training:"决策训练", portrait:"个人画像", strategies:"策略研究", risk:"回撤&成本",
+    compare:"分组对照", behavior:"交易习惯", lab:"规则实验", entry:"入场研究", orders:"订单管理",
+    contracts:"合约管理", wallet:"钱包记录", ladder:"阶梯履历", homepage:"主页",
 };
 const defaults = ["home", "calendar", "risk", "orders"];
 const restoredTabs = [tools.orders, tools.diary, tools.calendar];
@@ -24,7 +24,9 @@ const restoredTabs = [tools.orders, tools.diary, tools.calendar];
 async function session(data, restart) {
     const app = await _electron.launch({
         cwd, executablePath: TL_EXE ? path.resolve(TL_EXE) : undefined,
-        args: [...(TL_EXE ? [] : ["."]), "--data-dir", data, "--user-data-dir="+path.join(path.dirname(data),"profile")],
+        // A covered test window must still redraw when the native client is resized.
+        args: [...(TL_EXE ? [] : ["."]), "--data-dir", data, "--user-data-dir="+path.join(path.dirname(data),"profile"),
+            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"],
         env: {...process.env, TRADING_LAB_DATA_DIR:data},
     });
     const errors = [];
@@ -103,7 +105,7 @@ async function session(data, restart) {
             await el("#layout-settings").click();
             await el('#layout-dialog [data-option][aria-pressed=false]').evaluateAll(nodes=>nodes.forEach(n=>n.click()));
             await el("#layout-dialog .layout-save").click();
-            assert.equal(await el("#summary [data-metric]").count(),28);
+            assert.equal(await el("#summary [data-metric]").count(),36);
             step = "复用导航页，保留搜索和滚动位置";
             await el("#tool-search").fill("日历");
             await page.evaluate(()=>scrollTo(0,170));
@@ -112,7 +114,7 @@ async function session(data, restart) {
             await page.waitForFunction(async () => {
                 const state = await window.tradingLab.readSession();
                 return state?.active===3 && state.tabs[3].query==="日历" &&
-                    Math.abs(state.tabs[3].y-170)<2 && state.layout?.metrics.length===28;
+                    Math.abs(state.tabs[3].y-170)<2 && state.layout?.metrics.length===36;
             });
             await key("Control+Shift+Tab");
             await active(tools.calendar);
@@ -318,10 +320,11 @@ async function session(data, restart) {
         step = "窄窗口";
         await app.evaluate(({BrowserWindow}) => {
             const win = BrowserWindow.getAllWindows()[0];
+            if (win.isMinimized()) win.restore();
             if (win.isMaximized()) win.unmaximize();
             win.setSize(980, 700);
         });
-        await page.waitForFunction(() => innerWidth <= 1020);
+        await page.waitForFunction(() => innerWidth > 0 && innerWidth <= 1020, null, {polling:100});
         assert.deepEqual(await toolKeys(cards), defaults);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await shot("narrow");
@@ -428,7 +431,7 @@ async function main() {
         assert.ok(note, "关闭时应先保存日记");
         assert.equal(JSON.parse(fs.readFileSync(path.join(diary,note),"utf8")).title,"退出时保存测试");
         await session(data, true);
-        console.log("Electron 冒烟测试通过，已验证开屏、主题、28 张概览、16 个入口、标签复用、窄窗拖动、退出保存及重启恢复。");
+        console.log("Electron 冒烟测试通过，已验证开屏、主题、36 张概览、18 个入口、标签复用、窄窗拖动、退出保存及重启恢复。");
     } finally {
         fs.rmSync(root, {recursive:true, force:true, maxRetries:3});
     }

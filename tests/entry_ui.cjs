@@ -1,0 +1,190 @@
+"use strict";
+
+const {chromium}=require("playwright-core");
+const assert=require("node:assert/strict");
+const path=require("node:path"),fs=require("node:fs");
+const {enterWorkbench,openTool,toggleTheme}=require("./workbench.cjs");
+
+(async()=>{
+    const browser=await chromium.launch({channel:"msedge",headless:true});
+    const p=await browser.newPage({viewport:{width:1440,height:950}});
+    const errors=[],folder=process.argv[3];
+    p.setDefaultTimeout(8000);
+    p.on("pageerror",e=>{errors.push(e.message);console.error(e.stack);});
+    p.on("response",r=>{if(r.status()>=400)errors.push(r.url().split("/").at(-1)+" "+r.status());});
+    const el=s=>p.locator(s);
+    const button=(name,where="#page")=>el(where).getByRole("button",{name,exact:true});
+    const click=(name,where)=>button(name,where).click();
+    const nav=name=>openTool(p,name);
+    const shot=async name=>{
+        if(!folder)return;
+        fs.mkdirSync(folder,{recursive:true});
+        await p.screenshot({path:path.join(folder,name+".png")});
+    };
+    async function fit(width,name){
+        await p.setViewportSize({width,height:width===940?670:950});
+        await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const overflow=await el("body,main,#page,.entry-study,.ladder-history,.ladder-stage,.ladder-toggle,.entry-tabs,#page .card,dialog[open],.entry-split").evaluateAll(nodes=>
+            nodes.filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>[n.id||n.className,n.clientWidth,n.scrollWidth]));
+        assert.deepEqual(overflow,[],name+" · "+width+"px");
+        assert.doesNotMatch(await el("#page").innerText(),/NaN|undefined|\bnull\b|Infinity/);
+    }
+    const top=()=>p.evaluate(()=>scrollTo(0,0));
+    const close=async()=>{await p.keyboard.press("Escape");await el("#panel").waitFor({state:"hidden"});};
+    const group=k=>el('[data-entry-group="'+k+'"]');
+    try{
+        await p.goto(process.argv[2]);
+        await enterWorkbench(p);
+        await el("#tool-search").fill("回撤与成本");
+        assert.equal(await el('#tools [data-tool="risk"] .tool-name').innerText(),"回撤&成本");
+        await el("#tool-search").fill("B3");
+        await el('#tools [data-tool="entry"]').click({modifiers:["Control"]});
+        await group("A").waitFor();
+        await fit(1440,"入场样本");
+        await shot("entry-dark");
+        await fit(940,"入场样本");
+        await shot("entry-narrow");
+        await fit(1440,"入场样本");
+        for(const [key,n] of Object.entries({all:32,A:8,B1:2,B2:1,B3:2,HOLD:6,loss:11,UNCERTAIN:1,EXCLUDED:1,TP:19})){
+            assert.equal(Number((await group(key).innerText()).match(/(\d+)$/)[1]),n,key);
+        }
+        for(const hours of ["4 小时","72 小时","7 天","24 小时"]){
+            await click(hours);
+            await group("B3").waitFor();
+        }
+        await group("B3").click();
+        assert.equal(await el(".entry-order").count(),2);
+        await el(".entry-detail summary").first().click();
+        assert.match(await el("#entry-orders").innerText(),/当时记录/);
+        await el(".entry-touch").first().click();
+        await el("#candles").waitFor();
+        const touched=await el("#cursor").innerText();
+        const exit=button("离场","#panel");
+        await exit.click();
+        const left=await el("#cursor").innerText();
+        assert.equal((Date.parse(touched)-Date.parse(left))/60000,96);
+        await click("先触止盈","#panel .controls");
+        assert.equal(await el("#cursor").innerText(),touched);
+        await shot("touch");
+        const title=await el("#panel-title").innerText();
+        await click("下一笔 ›","#panel");
+        await p.waitForFunction(title=>document.querySelector("#panel-title")?.innerText!==title,title);
+        await close();
+        await top();await click("特征对照");
+        await click("B3 专项");
+        await el(".entry-frequency").first().waitFor();
+        await fit(940,"特征对照");
+        await shot("features-narrow");
+        await el(".entry-frequency").first().click();
+        await el("#entry-orders").waitFor();
+        await click("取消下钻");
+        await top();await click("离场分析");
+        await fit(1440,"离场分析");
+        await shot("exits-dark");
+        await click("B3 · 认亏后达标",".entry-outcomes");
+        assert.equal(await el(".entry-order").count(),2);
+        await click("避免更大亏损",".entry-outcomes");
+        assert.equal(await el(".entry-order").count(),4);
+        await click("全部提前认亏",".entry-outcomes");
+        assert.equal(await el(".entry-order").count(),6);
+        assert.match(await el("#page").innerText(),/6 笔可检查信号/);
+        await click("多赚");
+        assert.equal(await el(".entry-order").count(),3);
+        await fit(940,"离场分析");
+        await toggleTheme(p);
+        await top();await click("策略拟合");
+        await button("冻结并验证").first().waitFor();
+        await fit(940,"策略拟合");
+        await shot("fit-narrow");
+        await fit(1440,"策略拟合");
+        await shot("fit-light");
+        assert.match(await el("#page").innerText(),/训练通过/);
+        await button("冻结并验证").first().click();
+        await el("#entry-verification").waitFor();
+        assert.equal(await el("#entry-verification tbody tr").count(),7);
+        assert.match(await el("#page").innerText(),/\+4\.32 R/);
+        await fit(1440,"独立报告");
+        await shot("report-light");
+        await click("封存订单");
+        await el("#panel tbody tr").first().waitFor();
+        assert.equal(await el("#panel tbody tr").count(),13);
+        await close();
+        await fit(940,"独立报告");
+        await el("#entry-verification .entry-link").first().click();
+        await el("#entry-sim-chart .lc-pane svg").first().waitFor();
+        await close();
+        await click("返回候选");
+        await button("冻结并验证").first().click();
+        await el("#entry-verification").waitFor();
+        assert.match(await el("#page").innerText(),/复用已存报告/);
+        await click("返回候选");
+        assert.equal(await button("查看报告").count(),1);
+        await click("查看报告");
+        await el("#entry-verification").waitFor();
+        await click("入场样本");
+        await group("A").waitFor();
+        await fit(1440,"入场研究");
+        await top();await shot("entry-light");
+        await nav("钱包记录");
+        await click("阶梯履历","main header");
+        await el(".ladder-stage").first().waitFor();
+        await fit(1440,"阶梯履历");
+        await shot("ladder-light");
+        const stage=()=>el(".ladder-stage").first().getAttribute("data-stage");
+        assert.equal(await el(".ladder-stage").count(),7);
+        assert.equal(await stage(),"7");
+        await click("最早在前");
+        assert.equal(await stage(),"1");
+        await el('.ladder-point[data-stage="1"]').click();
+        const expanded=el('.ladder-stage[data-stage="1"]');
+        assert.equal(await expanded.locator(".ladder-toggle").getAttribute("aria-expanded"),"true");
+        await expanded.locator(".ladder-trigger").first().click();
+        await el("#candles").waitFor();
+        await close();
+        await click("最近在前");
+        assert.equal(await stage(),"7");
+        await click("全部收起");
+        await el(".ladder-toggle").first().click();
+        await fit(940,"展开履历");
+        await shot("ladder-narrow");
+        await toggleTheme(p);
+        await fit(1440,"展开履历");
+        await top();await shot("ladder-dark");
+        for(const name of ["逐档汇总","锁定风险","资金与规则"]){
+            await click(name);
+            await fit(940,name);
+            await fit(1440,name);
+        }
+        await el('.ladder-point[data-stage="2"]').focus();
+        await p.keyboard.press("ArrowRight");
+        await p.keyboard.press("Enter");
+        assert.equal(await el('.ladder-stage[data-stage="3"] .ladder-toggle').getAttribute("aria-expanded"),"true");
+        await p.keyboard.press("Control+w");
+        await p.keyboard.press("Control+Shift+t");
+        await el(".ladder-stage").first().waitFor();
+        await p.keyboard.press("Control+t");
+        await el("#tool-search").fill("风险阶梯");
+        await el('#tools [data-tool="ladder"]').click();
+        assert.equal(await p.getByRole("tab",{name:"阶梯履历",exact:true}).count(),1);
+        await p.keyboard.press("Control+t");
+        await el("#layout-settings").click();
+        for(const key of ["entryHit","entryMissed","entrySaved","entryImpact","entryHeld","ladderCurrent","ladderTarget","ladderMoves"]){
+            await el('[data-option="'+key+'"]').click();
+        }
+        await el("#layout-dialog .layout-save").click();
+        await el('[data-metric="entryHit"]').filter({hasText:"63.3%"}).waitFor();
+        await shot("metrics");
+        await el("#mask-amounts").click();
+        assert.doesNotMatch(await el("#summary").innerText(),/\d+ 笔|[0-9]\.[0-9]+|U(SDT)?\b/);
+        await el("#mask-amounts").click();
+        await nav("入场研究");
+        await group("B3").waitFor();
+        assert.equal(await p.getByRole("tab",{name:"入场研究",exact:true}).count(),1);
+        assert.deepEqual(errors,[]);
+        console.log("入场、续持、离场信号、首次触价、冻结复用、时间轴、导航与概览通过。");
+    }catch(e){
+        await shot("failure");
+        console.error((await el("#page").innerText()).slice(0,500));
+        throw e;
+    }finally{await browser.close();}
+})().catch(e=>{console.error(e.stack);process.exitCode=1;});

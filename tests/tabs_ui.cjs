@@ -150,7 +150,7 @@ async function checkDashboardLinks(page) {
     await page.keyboard.press("Escape");
     await page.evaluate(()=>window.scrollTo(0,48));
     for (const [label,title] of [
-        ["钱包余额","钱包记录"],["回撤与成本","回撤与成本"],
+        ["钱包余额","钱包记录"],["回撤&成本","回撤&成本"],
         ["单笔期望 / 中位数","分组对照"],["全部分组","分组对照"],["行情回放","行情回放"]
     ]) {
         await button(label).scrollIntoViewIfNeeded();

@@ -13,6 +13,9 @@ def packed(data):
 
 def summary(kind, data):
     common = {k: data[k] for k in ("inst", "zone", "title", "order", "time") if k in data}
+    if kind == "entry-report":
+        return dict(**common, start=data["start"], end=data["end"], n=data["main"]["n"],
+                    netR=data["main"]["netR"], repeated=data["repeated"], fingerprint=data["fingerprint"])
     if kind == "practice":
         return dict(**common, done=len(data["answers"]), size=len(data["cards"]), closed=data["closed"])
     if kind == "shadow":
@@ -88,7 +91,8 @@ class ResearchStore:
         stamp = int(datetime.now(timezone.utc).timestamp() * 1000)
         payload = {k: v for k, v in data.items() if k not in ("id", "kind", "rev", "updated")}
         mutable = dict(payload)
-        keys = {"practice": ("cards",), "shadow": ("bank", "bars"), "report": ("trace",)}.get(kind, ())
+        keys = {"practice": ("cards",), "shadow": ("bank", "bars"), "report": ("trace",),
+                "entry-report": ("trace", "evidence", "main")}.get(kind, ())
         frozen = {k: mutable.pop(k) for k in keys if k in mutable}
         if frozen:
             mutable["_sealed"] = True

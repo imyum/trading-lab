@@ -56,7 +56,7 @@ const {enterWorkbench,reloadWorkbench,openTool,toggleTheme}=require("./workbench
         }));
         assert.ok(rates.length&&rates.every(error=>error<.001));
         await shot("habits");
-        await nav("回撤与成本");
+        await nav("回撤&成本");
         const cost=el(".kpi").filter({hasText:"总成本"});
         assert.doesNotMatch(await cost.innerText(),/\d R/);
         assert.match(await cost.innerText(),/USDT\s+手续费 [\d,.]+\s+滑点 [\d,.]+/);

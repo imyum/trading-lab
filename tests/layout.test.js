@@ -3,7 +3,7 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {normalizeLayout,layoutRows,moveLayoutCard,removeLayoutCard} = require("../studio/layout.js");
 
-const normalize = value => normalizeLayout(value,{netR:{},risk:{},wallet:{}},{home:"复盘总览",orders:"订单管理",risk:"回撤与成本"});
+const normalize = value => normalizeLayout(value,{netR:{},risk:{},wallet:{}},{home:"复盘总览",orders:"订单管理",risk:"回撤&成本"});
 test("new tab defaults, intentional empty sections and malformed preferences",()=>{
     const defaults = {
         metrics:["netR","drawdown","winRate","holding","wallet"],

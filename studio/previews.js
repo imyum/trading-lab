@@ -158,7 +158,21 @@ window.menuPreview = (() => {
             return arc + dot(199,40+29*i,4,c) + text(211,44+29*i,label,12) + text(280,44+29*i,percent+"%",12,ink,"end");
         }) + text(81,89,"100%",15,ink,"middle");
     }
-    const scenes={home,market,calendar,gallery,diary,training,portrait,strategies,risk,compare,behavior,lab,orders,contracts,wallet,homepage};
+    function entry() {
+        return grid() + candles([102,117,89,97,71,68,81,105,99,86,77,53,69,54,49,34],8,13) +
+            line("M20 34H202",up,1.6,.8,"5 4") + line("M20 129H202",down,1.6,.8,"5 4") +
+            dot(110,94,14,blue,.25) + dot(110,94,5,blue) +
+            pill(219,23,64,"TP",up) + pill(219,74,64,"Entry",blue) + pill(219,118,64,"SL",down);
+    }
+    function ladder() {
+        return grid() + text(16,26,"Risk ladder",14) +
+            line("M0 136H55V100H116V68H163V100H212V68H256V36H300",ink,2.6) +
+            each([[55,100],[116,68],[163,100],[212,68],[256,36]],([x,y],i)=>{
+                const c=i===2?down:up;
+                return dot(x,y,10,c,.23)+dot(x,y,4.5,c);
+            });
+    }
+    const scenes={home,market,calendar,gallery,diary,training,portrait,strategies,risk,compare,behavior,lab,entry,orders,contracts,wallet,ladder,homepage};
     return key => Object.hasOwn(scenes,key)
         ? `<svg aria-hidden="true" viewBox="0 0 300 168" preserveAspectRatio="xMidYMid slice" fill="none" font-family="Segoe UI, sans-serif" font-weight="600" stroke-linecap="round" stroke-linejoin="round">${scenes[key]()}</svg>`
         : "";

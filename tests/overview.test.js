@@ -45,7 +45,7 @@ const trades = [2,-1,-1,1,4].map((r,i)=>({
 test("All overview cards are display-only whether amounts are visible or hidden",()=>{
     for (const masked of [false,true]) {
         const {html,summary} = overview(trades,masked);
-        assert.equal(html.match(/<div class="stat" data-metric=/g).length,28);
+        assert.equal(html.match(/<div class="stat" data-metric=/g).length,36);
         assert.doesNotMatch(html,/<button|<a\b|data-destination|tabindex|role="button"|onclick|onkeydown/);
         assert.equal(summary.onclick,undefined);
         assert.equal(summary.onkeydown,undefined);
@@ -81,7 +81,7 @@ test("Masked markup is independent of journal contents and keeps static captions
     const {html,card} = overview(trades,true);
     assert.equal(html,overview([],true).html);
     assert.doesNotMatch(html,/暂无|USDT|326\.45|\d 笔|--pct|style=|undefined/);
-    assert.equal(html.match(/<b>••••<\/b>/g).length,28);
+    assert.equal(html.match(/<b>••••<\/b>/g).length,36);
     assert.match(card("netR"),/>净收益<svg/);
     assert.match(card("drawdown"),/>区间净额<svg/);
     assert.match(card("winRate"),/<small class="masked-detail"><svg/);

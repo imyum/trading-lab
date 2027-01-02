@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 
 from .calculations import calculate
+from .ladder import LadderHistory
 from .orders import number
 from .storage import atomic_write
 
@@ -123,6 +124,7 @@ class Wallet:
         rows = ladder(DEFAULT)
         index = adjust(rows, 0, balance, "initial")
         version = 1
+        history = LadderHistory(rows, index, balance, version)
         entries = [dict(kind="opening", amount=balance, balance=balance)]
         remaining = self.closed.copy()
         last_close = None
@@ -149,6 +151,8 @@ class Wallet:
                         cash["time"] = timestamp.isoformat()
                 last_close = timestamp.isoformat()
                 details[uid].update(balance=balance, afterTier=index+1, sequence=len(entries)-1)
+                history.settle(entries[-1], timestamp, index, len(entries)-1, r,
+                               self.results[uid].risk, state["issued"].get(uid, {}))
             if not event:
                 break
             kind = event["kind"]
@@ -166,19 +170,24 @@ class Wallet:
                                     note=event["note"],
                                     amount=amount, balance=balance))
             index = adjust(rows, index, balance, kind)
+            cash = None if kind == "rules" else dict(entries[-1], sequence=len(entries)-1)
+            history.change(kind, rows, index, balance, version, cash)
 
-        # Legacy orders have an immutable CSV risk but no rule version on disk.
+        # Keep the legacy details fields for compatibility. Only issuedKnown
+        # establishes an opening tier. History always reads issued directly.
         levels = {risk: i+1 for i, (_, risk, _) in enumerate(ladder(DEFAULT))}
         for t in self.trades:
             risk = self.results[t.id].risk
             old = dict(tier=levels.get(risk), version=1)
-            details.setdefault(t.id, {}).update(state["issued"].get(t.id, old))
+            issued = state["issued"].get(t.id)
+            details.setdefault(t.id, {}).update(issued if issued is not None else old)
+            details[t.id]["issuedKnown"] = bool(issued and issued.get("tier") and issued.get("version"))
         rev = sha256(dump([state, [(t.id, t.updated_at) for t in self.trades]])).hexdigest()
         for i, entry in enumerate(entries):
             entry["sequence"] = i
         return dict(initial=state["initial"], locked=state["locked"], balance=balance, tier=index+1,
                     risk=rows[index][1], rows=rows, version=version, entries=entries,
-                    details=details, revision=rev)
+                    details=details, revision=rev, history=history.report())
 
     def change(self, body, commit):
         current = self.snapshot()

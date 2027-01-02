@@ -4,8 +4,8 @@
 const menu = {
     "复盘": {home:"复盘总览", market:"行情回放", calendar:"交易日历", gallery:"截图复盘", diary:"心得日记"},
     "训练": {training:"决策训练", portrait:"个人画像", strategies:"策略研究"},
-    "分析": {risk:"回撤与成本", compare:"分组对照", behavior:"交易习惯", lab:"规则实验"},
-    "交易管理": {orders:"订单管理", contracts:"合约管理", wallet:"钱包记录"},
+    "分析": {risk:"回撤&成本", compare:"分组对照", behavior:"交易习惯", lab:"规则实验", entry:"入场研究"},
+    "交易管理": {orders:"订单管理", contracts:"合约管理", wallet:"钱包记录", ladder:"阶梯履历"},
     "工作台": {homepage:"Trading Lab 主页"}
 };
 const nav = Object.assign({}, ...Object.values(menu));
@@ -13,7 +13,9 @@ const navGroups = Object.entries(menu).map(([group, pages]) => [group, Object.ke
 
 function createLauncher(current, open, saved, saveLayout) {
     const metrics = $("#summary"), tools = $("#tools"), search = $("#tool-search"), drawer = $("#tool-drawer");
-    const aliases = {diary:"心得日志", gallery:"复盘截图", market:"K线 回放", lab:"实验室", wallet:"余额 充值 出金"};
+    const aliases = {diary:"心得日志", gallery:"复盘截图", market:"K线 回放", lab:"实验室", wallet:"余额 充值 出金",
+        risk:"回撤与成本 回测与成本 回测&成本", entry:"策略拟合 入场样本 先触止盈 主动止损 B1 B2 B3 续持 离场分析",
+        ladder:"风险阶梯 升档 晋级 降档 回退 档位 时间轴"};
     const catalog = navGroups.flatMap(([group, keys]) => keys.map(key => ({
         key, words:[group, key, nav[key], aliases[key]].join(" ").toLowerCase()
     })));
@@ -106,6 +108,12 @@ function createLauncher(current, open, saved, saveLayout) {
         mask.setAttribute("aria-label",mask.title);
         mask.innerHTML = overviewEye(masked);
         renderOverview(layout.metrics, masked);
+        // Defer research to journals which actually show one of its cards.
+        if(!masked && layout.metrics.some(id=>id.startsWith("entry"))){
+            EntryUI.loadOverview(()=>{
+                if(current().key==="new"&&!masked&&layout.metrics.length)renderOverview(layout.metrics,false);
+            });
+        }
         if (!layout.metrics.length) {
             metrics.innerHTML = '<button id="empty-summary">'+icon("plus")+'选择概览卡片</button>';
             $("#empty-summary").onclick = () => customize("metrics");

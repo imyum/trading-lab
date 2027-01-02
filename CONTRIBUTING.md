@@ -48,6 +48,8 @@ Electron 管理窗口和应用生命周期，Python 服务处理订单、计算�
 | 桌面标签、首页和偏好设置 | [desktop.js](studio/desktop.js) · [launcher.js](studio/launcher.js) · [layout.js](studio/layout.js) · [overview.js](studio/overview.js) · [preferences.js](studio/preferences.js) |
 | 共用控件、表格和弹窗 | [controls.js](studio/controls.js) · [workspace.js](studio/workspace.js) · [dialogs.js](studio/dialogs.js) |
 | 统计、训练与策略检验 | [analytics.js](studio/analytics.js) · [optimizer.js](studio/optimizer.js) · [research.js](studio/research.js) · [research.py](modules/research.py) · [strategies.py](modules/strategies.py) |
+| 首触、离场归因与独立检验 | [entry_study.py](modules/entry_study.py) · [entry_path.py](modules/entry_path.py) · [entry_features.py](modules/entry_features.py) · [entry_fit.py](modules/entry_fit.py) · [entry.js](studio/entry.js) · [entry-report.js](studio/entry-report.js) |
+| 风险档位履历 | [ladder.py](modules/ladder.py) · [ladder.js](studio/ladder.js) |
 
 新增前端资源时同步更新服务端白名单。窗口功能通过预加载桥提供有限能力，保留渲染进程隔离。新联网功能需在[数据与联网范围](docs/design.md#数据与联网范围)写清服务、请求内容和失败行为。
 
@@ -59,9 +61,9 @@ Electron 管理窗口和应用生命周期，Python 服务处理订单、计算�
 | --- | --- |
 | 基础检查（Node.js 和 Python） | `npm.cmd run verify` |
 | 基础检查与指定页面的无头 Edge 回归 | `npm.cmd run verify -- --web research wallet ui` |
-| 基础检查与全部五组无头 Edge 回归 | `npm.cmd run verify -- --web` |
+| 基础检查与全部六组无头 Edge 回归 | `npm.cmd run verify -- --web` |
 
-可选页面组为 `contracts`、`optimizer`、`research`、`wallet`、`ui`。以上命令在仓库同级的 `TradingLab-Temp` 建立独立临时目录，使用虚构档案，结束后清理。可用 `TL_TEMP_DIR` 指定其他父目录。
+可选页面组为 `contracts`、`optimizer`、`research`、`wallet`、`entry`、`ui`。`entry` 包括入场研究、阶梯履历和新增概览卡。以上命令在仓库同级的 `TradingLab-Temp` 建立独立临时目录，使用虚构档案，结束后清理。可用 `TL_TEMP_DIR` 指定其他父目录。
 
 以下单项命令用于开发和排查。仅在需要验证桌面窗口、启动或会话恢复时运行 `smoke`，准备打包时留到解包版验证。
 

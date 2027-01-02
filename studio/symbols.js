@@ -3,6 +3,8 @@
 // 32 px symbols for the desktop launcher. Negative space uses the tile surface.
 window.toolSymbol = (() => {
     const shapes = {
+        entry: '<path d="M5 4v18M14 2v12M23 4v5"/><rect class="solid" x="2" y="9" width="6" height="9" rx="1"/><rect x="11" y="5" width="6" height="6" rx="1"/><circle cx="20" cy="20" r="7.5"/><path d="m25.5 25.5 4.5 4.5M17 20l2 2 4-5"/>',
+        ladder: '<path class="solid" d="M3 28v-5h7v-6h7v-6h7V5h5v23Z"/><path d="M3 15 15 3M6 3h9v9"/>',
         homepage: '<image href="brand.svg" width="32" height="32"/>',
         home: '<rect x="3" y="3" width="11" height="15" rx="2"/><rect x="18" y="3" width="11" height="9" rx="2" class="solid"/><rect x="3" y="22" width="11" height="7" rx="2" class="solid"/><rect x="18" y="16" width="11" height="13" rx="2"/>',
         market: '<path d="M6 4v24M16 2v20M26 10v20"/><path class="solid" d="M3 11h6v11H3zM23 16h6v9h-6z"/><path class="paper" d="M13 6h6v11h-6z"/>',

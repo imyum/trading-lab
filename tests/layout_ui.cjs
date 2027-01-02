@@ -60,7 +60,7 @@ async function checkLayout(page, shot, restart) {
         await mask.click();
         assert.equal(await el("#summary").innerHTML(),unmasked);
         await open();
-        assert.equal((await values("data-option")).length,28);
+        assert.equal((await values("data-option")).length,36);
         await toggle("wallet");
         await click("取消");
         assert.equal((await metrics()).length,5);
@@ -72,7 +72,7 @@ async function checkLayout(page, shot, restart) {
         assert.deepEqual(await values("data-picked"),cards);
         await shot("layout-metrics");
         await click("菜单导航");
-        assert.ok((await values("data-option")).includes("homepage"));
+        for(const key of ["homepage","entry","ladder"])assert.ok((await values("data-option")).includes(key));
         await click("3 个");
         for (const key of ["diary","wallet","market"]) await toggle(key);
         await picked("risk").dragTo(picked("home"));

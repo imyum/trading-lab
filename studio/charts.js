@@ -201,6 +201,8 @@ class LabChart {
             for(const [t,label,color] of [[order.start,"挂","muted"],[e.fill,order.entry_status?"触":"入","accent"],[e.exit??endAt,"出","ma1"]]){
                 if(t!=null&&Math.floor(t/minute)*minute<=until)events.push([t,label,color]);
             }
+            if(order.entryTouch!=null&&order.entryTouch<=until&&order.entryTouch!==(e.exit??endAt))
+                events.push([order.entryTouch,order.firstLevel==="TP"?"盈":"损",order.firstLevel==="TP"?"rise":"fall"]);
             if(e.match&&until>=endAt)marks.push([e.peakTime,e.bestPrice,"rise"],[e.troughTime,e.worstPrice,"fall"]);
         }
         const movingLines=this.ma?[10,20].map(k=>moving(data.slice(Math.max(0,start-20),end),k).slice(-shown.length)):[];

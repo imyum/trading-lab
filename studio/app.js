@@ -18,6 +18,7 @@ const money=()=>esc(db.settings.currency);
 const stamp=t=>t?t.slice(0,16).replace("T"," "):"—";
 const uniq=a=>[...new Set(a.filter(Boolean))];
 let db, all=[], filtered=[], valid=[], matched=[], markets=new Map(), barCount=0, view="new", filters={}, offset=0;
+let ladderReverse=false,entryHours=24,entrySection="入场样本";
 let scope="page",seq=0,actions={page:new Map(),comparison:new Map(),panel:new Map(),zoom:new Map()};
 function act(fn){const id=scope+"-"+(++seq);actions[scope].set(id,fn);return 'data-act="'+id+'"';}
 const {icon,btn,segments,choiceField,sel,suggest,field,dateField,inp,area,pageHeading}=createControls({act,esc,uniq});
@@ -66,6 +67,7 @@ function toast(text){
 }
 let activeWrites=0;
 function api(path,body){
+    if(path==="entry-study"&&body?.op!=="verify")return requestJSON(path,body);
     const writing=body&&!(path==="sync"||path==="study"&&["index","get-marks","read","pair","neighbors","profile","coverage","fetch","report-chart","draft"].includes(body.op));
     if(!writing)return requestJSON(path,body);
     activeWrites++;
@@ -112,6 +114,7 @@ function prepare(){
         const meta=db.wallet.details[x.id];
         x.serial=i+1;updateExcursion(x);
         x.tier=meta.tier;x.ruleVersion=meta.version;x.sequence=meta.sequence;
+        x.issuedKnown=meta.issuedKnown;
         for(const k of ["cumNet","cumR","balance"])x[k]=meta[k]==null?null:+meta[k];
     });
     simulate(all.filter(x=>x.valid),{},true);
@@ -155,6 +158,7 @@ function refreshMarket(rows,base){
     // Only local reads and commits queue here. Network downloads run independently.
     return enqueueRefresh(async()=>{
         const changed=setMarket(rows&&base===markets?rows:await api("market"));
+        EntryUI.invalidate();
         // A day can also supply bars for the half hour after an earlier trade.
         for(const x of all)if(!changed||changed.has(x.instrument))updateExcursion(x);
     });
@@ -239,8 +243,14 @@ function draw(){
     if(ResearchUI.handles(view)){ResearchUI.mount(view);return;}
     if(view==="diary"){DiaryUI.show();return;}
     if(view==="contracts"){contractPage();return;}
+    if(view==="ladder"){
+        pageHeading(nav.ladder,"模拟钱包 · 按结算顺序 · "+db.settings.time_zone,
+            btn("钱包记录",()=>desktopTabs.openPage("wallet"),"flat","wallet"));
+        page.innerHTML=grid("grid",ladderPage());bindLadder();return;
+    }
     if(view==="wallet"){
         pageHeading(nav.wallet,"本地模拟 · "+db.settings.time_zone,
+            btn("阶梯履历",()=>desktopTabs.openPage("ladder"),"flat","ladder")+
             btn("模拟出金",()=>transferDialog("withdraw"))+btn("模拟充值",()=>transferDialog("deposit"),"primary","plus"));
 
         page.innerHTML=grid("grid",walletPage());return;
@@ -250,6 +260,7 @@ function draw(){
     matched=valid.filter(x=>x.exc.match);
     if(view==="lab")checkSearch();
     const active=Object.values(filters).some(Boolean);
+    if(view==="entry"){EntryUI.show(active);return;}
     pageHeading(nav[view],range+valid.length+" 笔有效交易　·　"+db.settings.time_zone,
         (active?btn("清除筛选",()=>{filters={};ledgerPage=1;draw();},"flat"):"")+
         btn("筛选"+(active?" · "+filtered.length:""),filterPanel,active?"emphasis":"","filter")+
@@ -425,7 +436,7 @@ function homeCosts(){
         line('<i class="slip-key"></i>滑点<small>'+pct(share==null?null:1-share)+'</small>',num(-slip||0,suffix))+
         '<div class="cost-result">'+line("毛收益",num(gross,suffix))+
         line("净收益",num(net,suffix))+'</div>',
-        btn("回撤与成本",()=>desktopTabs.openPage("risk"),"flat","arrow"));
+        btn("回撤&成本",()=>desktopTabs.openPage("risk"),"flat","arrow"));
 }
 const balanceAmount=v=>v==null?"—":fmt(v)+" U";
 const cashDelta=v=>num(Math.abs(v)<.005?0:v," U");
@@ -667,7 +678,7 @@ async function syncMarket(requested){
         done=true;clearTimeout(timer);syncing=false;
         for(const [inst,day] of targets)retryAfter.set(inst+":"+day,Date.now()+MIN);
         if(checkAfterSync){checkAfterSync=false;autoSyncMarket(all);}
-        if(["market","home","compare","behavior","contracts","calendar","orders","new"].includes(view))draw();
+        if(["market","home","compare","behavior","contracts","calendar","orders","new","entry"].includes(view))draw();
         if(panel.open)refreshMarketPanel?.();
         if(!requested&&(view!=="market"||panel.open))toast(syncStatus);
     }
@@ -688,7 +699,7 @@ function stopPlay(){
 }
 function startPlay(){
     stopPlay();
-    const end=Math.min(replay.max,floorMin(replay.x.end));
+    const end=Math.min(replay.max,Math.max(floorMin(replay.x.end),replay.researchAt??0));
     if(replay.until>=end)seek(replay.min);
     if(replay.until>=end)return toast("此段只有一分钟，暂无下一根 K 线");
     $("#play").textContent="暂停";
@@ -714,6 +725,7 @@ function paintTimeline(){
     const box=$("#decisionTimeline");if(!replay||!box)return;
     const {x,min,until}=replay,orders=replay.entries||[];
     const events=[{time:min,label:"挂单"},{time:x.exc.fill,label:"估算触价"},
+        {time:replay.researchAt,label:replay.researchLabel},
         ...orders.map((s,i)=>({time:s.time,label:(s.stage||"观察")+" · "+s.action,index:i})),
         {time:floorMin(x.end),label:x.entry_status?"撤单":"记录离场"}].filter(s=>s.time!=null&&s.time<=until).sort((a,b)=>a.time-b.time);
     box.innerHTML=events.map((s,i)=>`<button type="button" data-go="${i}" class="${s.index!=null?"authored":""}"><b>${local(s.time).slice(11)}</b> ${esc(s.label)}</button>`).join("");
@@ -730,21 +742,25 @@ function seek(t){
     replay.until=Math.max(replay.min,Math.min(replay.max,t));paintReplay();
     if(replay.until===replay.max)stopPlay();
 }
-function detailMarket(x){
+function detailMarket(x,study){
     stopPlay();replay=null;
     const e=x.exc;
-    const index=markets.get(x.instrument);
+    const index=study?.index??markets.get(x.instrument);
+    const path=study?.outcome;
+    const researchAt=path?.touch??path?.ambiguousAt;
+    const researchLabel=path?.first==="TP"?"先触止盈":path?.first==="SL"?"先触止损":"顺序待核";
     const has=x.start!=null&&x.end!=null&&x.end>=x.start&&index?.has(floorMin(x.start))&&x.end-x.start<=7*MARKET_DAY;
     if(has){
         const min=floorMin(x.start),end=floorMin(x.end);
         // Scan the chart window in time order, independent of cache size and insertion order.
         const windowBars=[];
-        for(let t=min-401*60*MIN;t<=end+60*MIN;t+=MIN){
+        const last=study?.bars.at(-1)?.[0]??end+60*MIN;
+        for(let t=min-401*60*MIN;t<=last;t+=MIN){
             const bar=index.get(t);
             if(bar)windowBars.push(bar);
         }
         const max=windowBars.at(-1)[0];
-        replay={x,min,max,index,until:Math.min(end,max),bars:windowBars};
+        replay={x,min,max,index,until:Math.min(study?.focus??end,max),bars:windowBars,researchAt,researchLabel};
     }
     function jump(t){
         stopPlay();seek(t);
@@ -756,7 +772,8 @@ function detailMarket(x){
             btn("播放",()=>playTimer?stopPlay():startPlay(),"primary","play").replace("<button",'<button id="play"')+
             btn("+1m",()=>jump(replay.until+MIN))+inp("scrub",replay.until,"range",'min="'+replay.min+'" max="'+replay.max+'" step="60000" aria-label="回放位置"')+
             choiceField("speed",[["750","1×"],["250","3×"],["90","8×"]],"750","播放速度")+
-            btn("离场",()=>jump(floorMin(x.end)))+btn("+30m",()=>jump(floorMin(x.end)+30*MIN))+'</div>',
+            btn("离场",()=>jump(study?.outcome?.exit??floorMin(x.end)))+btn("+30m",()=>jump(floorMin(x.end)+30*MIN))+
+            (researchAt!=null?btn(researchLabel,()=>jump(researchAt),"emphasis"):"")+'</div>',
             '<div class="decision-timeline" id="decisionTimeline" aria-label="决策时间线"></div>',
             row('<div class="row"><strong id="cursor"></strong><small>'+esc(db.settings.time_zone)+'</small><span id="running"></span></div>',
                 '<details class="lc-help"><summary>图表操作与成交口径</summary><p>滚轮缩放，拖动平移。拖动价格轴调节纵向比例，双击复位。点击图表后用左右键步进。趋势线和量距各点两次。圆点标出区间有利与不利极值，竖线标出挂单、首次触价和离场，无标记的灰色竖虚线表示分钟缺口。浮动未扣成本，每步显示该分钟收盘后的行情，1h 按 UTC 整点聚合。画线仅在本机保留。</p></details>')):"";
@@ -767,15 +784,24 @@ function detailMarket(x){
     }
     return row('<small>挂单 '+stamp(x.openText)+'<span class="outcome">　 ·　估算触价 '+local(e.fill)+'　 ·　平仓 / 撤单 '+stamp(x.endText)+'</span></small>',
                 '<span class="outcome">'+pill(e.match?"平仓匹配 · "+e.match:reason,e.match?"emphasis":"notice")+'</span>')+tool+
+            (path?grid("entry-path outcome",pill(path.reason,path.first==="TP"?"pos":path.first==="SL"?"neg":""),
+                researchAt==null?"":'<small>'+local(researchAt)+'</small>',
+                path.plannedR==null?"":'<span>初始计划 '+num(+path.plannedR," R")+'　实际差额 '+num(+path.deltaR," R")+'</span>'):"")+
             (!has?empty("暂时无法回放。"+esc(reason||"请检查挂单时间与本地行情。")):"")+
             (e.match?'<div class="outcome">'+kpis(tile("MFE · 最大有利波动",metricText(e.mfe,fmt(e.mfe)+" R"),"区间上限 "+metricText(e.best)+" R · "+local(e.peakTime).slice(11)+" @ "+marketPrice(e.bestPrice)),
                 tile("MAE · 最大不利波动",adverse(e.mae,2," R"),"区间上限 "+adverse(e.worst)+" R · "+local(e.troughTime).slice(11)+" @ "+marketPrice(e.worstPrice)),
                 tile("离场位置",pct(e.position),"从最优价回吐 "+adverse(e.gap)+"–"+adverse(e.best-x.grossR)+" R"),
                 tile("离场后 30 分钟",num(e.after," R"),"基于原方向 · 相对出场价"))+'</div>':"");
 }
-function detail(x,rows=valid){
-    updateExcursion(x);
-    autoSyncMarket([x]);
+function detail(x,rows=valid,study=null){
+    if(study?.bars.length){
+        study.index=new Map(study.bars.map(bar=>[bar[0],bar]));
+        x={...x,exc:excursion(x,study.index),entryTouch:study.outcome?.touch,firstLevel:study.outcome?.first};
+    }else{
+        study=null;updateExcursion(x);
+        autoSyncMarket([x]);
+    }
+    const navigate=study?.open??detail;
     const review=reviewEditor(x.inputs);
     if(!rows.some(r=>r.id===x.id))rows=[x];
     const i=rows.findIndex(r=>r.id===x.id);
@@ -795,7 +821,8 @@ function detail(x,rows=valid){
     const accounting=()=>card("订单与成交",
         line("入场 / 离场",esc(x.entry_price||"—")+" / "+esc(x.exit_price||"—"))+
         line("止损 / 止盈",metricText(-Number(x.stop_loss),esc(x.stop_loss||"—"))+" / "+metricText(Number(x.take_profit),esc(x.take_profit||"—")))+
-        line("订单 #"+x.serial+" · 规则 V"+x.ruleVersion,x.tier?tierName(x.tier):"历史风险")+
+        (x.issuedKnown===false?line("订单 #"+x.serial,"开单档位与版本未留存"):
+            line("订单 #"+x.serial+" · 规则 V"+x.ruleVersion,x.tier?tierName(x.tier):"历史风险"))+
         line(columns.positionCoin,positionText(x,"positionCoin"))+line(columns.positionU,positionText(x,"positionU"))+
         line("毛收益 / 净收益",num(x.gross)+" / "+num(x.net))+
         line("手续费 / 滑点 (USDT)",adverse(x.fees,4)+" / "+adverse(x.slippage,4))+
@@ -820,13 +847,13 @@ function detail(x,rows=valid){
         return ResearchUI.single(x,event.target.closest("button"));
     };
     modal("#"+x.serial+"　"+(x.symbol||"未填标的")+"　"+x.direction+" · "+x.entry_method,()=>{
-        return grid("stack",row(grid("row",btn("‹ 上一笔",()=>detail(rows[(i-1+rows.length)%rows.length],rows)),(i+1)+" / "+rows.length,btn("下一笔 ›",()=>detail(rows[(i+1)%rows.length],rows)),
+        return grid("stack",row(grid("row",btn("‹ 上一笔",()=>navigate(rows[(i-1+rows.length)%rows.length],rows)),(i+1)+" / "+rows.length,btn("下一笔 ›",()=>navigate(rows[(i+1)%rows.length],rows)),
                 '<span class="outcome">'+pill(x.status,color(x.r))+" "+num(x.r," R")+'</span>'),
             grid("row",x.instrument&&x.start!=null?btn("重新判断",reconsider,"","training"):"",
                 x.instrument?btn("找相似",()=>ResearchUI.related(x),"","compare"):"",
                 btn(db.preferences.hidePlan?"展开计划":"收起计划",togglePlan,"flat"),
                 btn("编辑",()=>edit(x)),btn("删除",()=>removeOrder(x),"flat notice"))),
-            '<div class="order-workspace"><div id="detailMarket" class="stack">'+detailMarket(x)+'</div>'+
+            '<div class="order-workspace"><div id="detailMarket" class="stack">'+detailMarket(x,study)+'</div>'+
             '<div class="order-review stack">'+plan()+'<div class="outcome">'+
             card("复盘记录",grid("stack",review.fields,btn("保存复盘",save,"primary")))+'</div></div></div>',
             grid("outcome duo account-rail",accounting(),
@@ -836,7 +863,7 @@ function detail(x,rows=valid){
     review.bind();bindReplay();
     ResearchUI.orderDecisions(x);
     // Keep typed review values and the currently selected order during a price refresh.
-    if(x.exc.missingAt!=null)refreshMarketPanel=()=>{
+    if(!study&&x.exc.missingAt!=null)refreshMarketPanel=()=>{
         updateExcursion(x);
         scope="panel";clearReplay();
         $("#detailMarket").innerHTML=detailMarket(x);

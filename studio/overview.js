@@ -3,8 +3,14 @@
 // Only the IDs are saved. Values always use the current journal.
 const overviewMetrics = (() => {
     const category = group => (label, read) => ({label, group, read});
-    const returns = category("收益表现"), risk = category("回撤与成本"), trades = category("交易统计");
+    const returns = category("收益表现"), risk = category("回撤&成本"), trades = category("交易统计");
     const market = category("持仓与行情"), wallet = category("钱包");
+    const entry = category("入场研究"), ladder = category("阶梯履历");
+    const entryValue = key => ({study})=>{
+        const group=study?.[key];
+        return {value:rText(group?.r),tone:group?.r,caption:"离场后 24h",
+            detail:group?.n ? group.n+" 笔" : null, empty:study?.error||"暂无可比样本"};
+    };
     const amount = (v, signed=false) => v==null ? "—" : (signed?sign(v):fmt(v))+" <em>USDT</em>";
     const rText = v => v==null ? "—" : sign(v)+" R";
     const record = s => s.n ? s.w+" 盈 · "+s.l+" 亏 · "+(s.n-s.w-s.l)+" 平" : "暂无平仓记录";
@@ -113,6 +119,27 @@ const overviewMetrics = (() => {
         avgMae:market("平均最大不利波动",c=>excursionMean(c,"mae")),
         risk:wallet("下一笔风险",({account})=>({
             value:amount(+account.risk), caption:"当前档位", detail:tierName(account.tier)
+        })),
+        entryHit:entry("先触止盈率",({study})=>({
+            value:pct(study?.rate), caption:"离场后 24h", tone:study?.rate,
+            detail:study?.n ? study.tp+"/"+study.n+" 笔" : null, empty:study?.error||"暂无可判定样本"
+        })),
+        entryMissed:entry("B3 放弃收益",entryValue("missed")),
+        entrySaved:entry("提前止损减亏",entryValue("saved")),
+        entryImpact:entry("提前离场净影响",entryValue("impact")),
+        entryHeld:entry("到价续持净影响",entryValue("held")),
+        ladderCurrent:ladder("本段累计净 R",({stage})=>({
+            value:rText(stage?.currentCount ? +stage.currentR : null), tone:+stage?.currentR,
+            caption:"本段结算", detail:stage?.currentCount ? stage.currentCount+" 笔" : null, empty:"暂无结算"
+        })),
+        ladderTarget:ladder("距下次升档",({stage,account})=>({
+            value:amount(stage?.remaining==null?null:+stage.remaining),
+            caption:"当前档位", detail:stage ? tierName(account.tier)+(stage.remaining==null?" · 已封顶":"") : null,
+            empty:"暂无履历"
+        })),
+        ladderMoves:ladder("交易升降档",({stage})=>({
+            value:stage ? stage.promotions+" 升 · "+stage.demotions+" 降" : "—",
+            note:"仅计交易结算"
         }))
     };
 })();
@@ -138,6 +165,7 @@ function renderOverview(ids, masked) {
     const ordered = s.points.slice(1).map(p=>p.x);
     const context = {
         s, sample, ordered, account:db.wallet, costs:costSummary(sample),
+        stage:db.wallet.history?.summary, study:globalThis.EntryUI?.overview(),
         runs:streakRanges(ordered), matches:sample.filter(x=>x.exc.match)
     };
     $("#summary").innerHTML = ids.map(id=>{

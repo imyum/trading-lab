@@ -35,7 +35,10 @@ function restoreTab(saved, destinations, sortable) {
         reviewMode:choice(saved?.reviewMode,["全部","待复盘","有失误","未成交","亏损","盈利"]),
         marketMode:choice(saved?.marketMode,["全部有效","有行情","待核对","接近极值","回吐最多","撤单触价"]),
         costBandUnit:choice(saved?.costBandUnit,["USDT","R"]),
-        hourStep:choice(saved?.hourStep,[4,2,6])
+        hourStep:choice(saved?.hourStep,[4,2,6]),
+        ladderReverse:saved?.ladderReverse===true,
+        entryHours:choice(saved?.entryHours,[24,4,72,168]),
+        entrySection:choice(saved?.entrySection,["入场样本","特征对照","离场分析","策略拟合"])
     };
 }
 
@@ -209,13 +212,15 @@ function createDesktop(bridge, saved) {
 
     function capture() {
         Object.assign(active, {filters, ledgerPage, sortKey, descending, month, selectedStart,
-            calendarPeriod, calendarAll, unit, mode, reviewMode, marketMode, costBandUnit, hourStep, y:scrollY});
+            calendarPeriod, calendarAll, unit, mode, reviewMode, marketMode, costBandUnit, hourStep,
+            ladderReverse, entryHours, entrySection, y:scrollY});
     }
     function activate(tab) {
         active = tab;
         view = tab.key;
         ({filters, ledgerPage, sortKey, descending, month, selectedStart, calendarPeriod,
-            calendarAll, unit, mode, reviewMode, marketMode, costBandUnit, hourStep} = tab);
+            calendarAll, unit, mode, reviewMode, marketMode, costBandUnit, hourStep,
+            ladderReverse, entryHours, entrySection} = tab);
     }
     activate(active);
 

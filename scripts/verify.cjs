@@ -2,7 +2,7 @@
 const fs = require("node:fs")
 const path = require("node:path")
 const { spawnSync } = require("node:child_process")
-const suites = ["contracts", "optimizer", "research", "wallet", "ui"]
+const suites = ["contracts", "optimizer", "research", "wallet", "entry", "ui"]
 const [mode, ...names] = process.argv.slice(2)
 if (mode !== undefined && (mode !== "--web" || names.some(name => !suites.includes(name)))) {
   console.error("npm run verify [-- --web [" + suites.join(" ") + "]]")

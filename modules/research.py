@@ -44,8 +44,8 @@ def decision(body, actions=learn.ACTIONS):
 
 def public(data):
     """Do not ship the answer key or precomputed shadow proposals in an active session."""
-    if data["kind"] == "report":
-        return {k: v for k, v in data.items() if k != "trace"}
+    if data["kind"] in ("report", "entry-report"):
+        return {k: v for k, v in data.items() if k not in ("trace", "evidence")}
     if data["kind"] == "practice" and not data["closed"]:
         current = len(data["answers"])
         visible = {k: v for k, v in data.items() if k not in ("cards", "order")}
@@ -342,7 +342,7 @@ class Research:
         bars = self.get_bars(rule["inst"], start - 240 * MINUTE, end)
         previous = self.db.read(rule["parent"], "rule")["params"] if rule["parent"] else None
         report = strategies.verify(bars, start, end, rule, previous)
-        repeats = [r["id"] for r in self.db.index("report") if r["inst"] == rule["inst"]
+        repeats = [r["id"] for r in self.db.index("report")+self.db.index("entry-report") if r["inst"] == rule["inst"]
                    and r["end"] > start and end > r["start"]]
         prior = sum(start <= s.time < end for s in learn.ordered(trades,contracts,rule["inst"],end))
         practiced = sum(s["inst"] == rule["inst"] and start <= s["time"] < end for s in self.db.index("shadow"))

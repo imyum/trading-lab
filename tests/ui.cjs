@@ -361,11 +361,11 @@ const {checkTabs,checkDashboardLinks}=require("./tabs_ui.cjs");
         await choose("pickB",middle);
         assert.equal(await el("#pickB .tl-select").innerText(),middle);
         assert.match(await el("#page th").filter({hasText:"平均成本 R"}).innerText(),/↓/);
-        for(const name of ["复盘总览","交易习惯","回撤与成本","规则实验","交易日历","截图复盘","订单管理","心得日记"]){
+        for(const name of ["复盘总览","交易习惯","回撤&成本","规则实验","交易日历","截图复盘","订单管理","心得日记"]){
             await nav(name);
             assert.equal(await el("main header h1").innerText(),name);
             assert.doesNotMatch(await el("#page").innerText(),/NaN|undefined/);
-            if(name==="回撤与成本"){
+            if(name==="回撤&成本"){
                 assert.equal(await el(".risk-summary .kpi").nth(3).locator("b").innerText(),initialCost);
                 await checkRanges(".risk-summary",3);
                 await preview("risk");

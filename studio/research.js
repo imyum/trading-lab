@@ -168,6 +168,8 @@ globalThis.ResearchUI = (function ResearchUI(){
                     source:val("decSource"),stage:val("decStage")});
                 if(!ok())return;
                 state.index=[data,...state.index.filter(d=>d.id!==data.id)];zoom.close();
+                EntryUI.invalidate();
+                if(view==="entry")draw();
                 if(panel.open&&x)orderDecisions(x);
                 else if(view==="training"&&state.context.tab==="decision"&&!state.dirty)practice.home();
                 toast("决策已保存");
@@ -220,6 +222,7 @@ globalThis.ResearchUI = (function ResearchUI(){
         return busy("删除",async ok=>{
             if(!confirm("删除这条本地研究记录？原订单和钱包不受影响。"))return;
             await request("remove",idOf(row));
+            if(row.kind==="decision")EntryUI.invalidate();
             if(!ok())return;
             state.index=state.index.filter(r=>r.id!==row.id);done();
         },"flat notice");
